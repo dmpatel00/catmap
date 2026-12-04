@@ -560,19 +560,27 @@ class MeanFieldSolver(SolverBase):
 
         subdict['site_info_dict'] =  'site_info_dict = ' + repr(idx_dict)
 
-        # Species whose coverage is excluded from theta_tot in the
-        # first-order response function F(theta_tot), given by name.
-        exclude = getattr(self, 'interaction_coverage_exclude', None) or []
-        if isinstance(exclude, str):
-            exclude = [exclude]
-        exclude_idxs = []
-        for name in exclude:
-            if name not in surf_species:
-                raise ValueError(
-                    'interaction_coverage_exclude: {} is not an adsorbate or '
-                    'transition state. Valid names: {}'.format(name, surf_species))
-            exclude_idxs.append(surf_species.index(name))
-        subdict['coverage_exclude_idxs'] = 'coverage_exclude_idxs = ' + repr(exclude_idxs)
+        def species_idxs(attr):
+            names = getattr(self, attr, None) or []
+            if isinstance(names, str):
+                names = [names]
+            idxs = []
+            for name in names:
+                if name not in surf_species:
+                    raise ValueError(
+                        '{}: {} is not an adsorbate or transition state. '
+                        'Valid names: {}'.format(attr, name, surf_species))
+                idxs.append(surf_species.index(name))
+            return idxs
+
+        # first_order: species whose coverage is excluded from theta_tot
+        # in the response function F(theta_tot).
+        subdict['coverage_exclude_idxs'] = 'coverage_exclude_idxs = ' + \
+            repr(species_idxs('interaction_coverage_exclude'))
+        # second_order: species whose energy is pinned to its zero-coverage
+        # value and whose Jacobian rows/columns are zeroed.
+        subdict['noninteracting_idxs'] = 'noninteracting_idxs = ' + \
+            repr(species_idxs('noninteracting_species'))
         return subdict
 
     def rate_equations(self):

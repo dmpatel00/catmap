@@ -411,13 +411,13 @@ def interaction_function(coverages,energies,epsilon,F,include_derivatives=True,i
             term_2[k] += 2*f[s][q_k]*df[s][q_k]*eps_theta_theta[s][q_k]
 
     #combine terms with constant energy to give E_diff
-    #HACK!!!
     E_diff = [a+b for a,b in zip(energies,term_1)]
-    #hack_list = [7,19]
-    hack_list = []
-    if hack_list:
-        for idx in hack_list:
-            E_diff[idx] = energies[idx]
+
+    #species listed in the model attribute noninteracting_species keep
+    #their zero-coverage energy, and their Jacobian rows/columns are zeroed
+    ${noninteracting_idxs}
+    for idx in noninteracting_idxs:
+        E_diff[idx] = energies[idx]
 
     if include_derivatives:
         #compute the jacobian
@@ -446,10 +446,9 @@ def interaction_function(coverages,energies,epsilon,F,include_derivatives=True,i
                                                        f[s][q_k]*d2f[s][q_k]))
                 
                 
-        #HACK
-        if hack_list:
+        if noninteracting_idxs:
             if E_jacob:
-                for idx in hack_list:
+                for idx in noninteracting_idxs:
                     E_jacob[idx] = [1.e-50]*N_ads
                     for i in range(N_ads):
                         E_jacob[i][idx] = 1.e-50
