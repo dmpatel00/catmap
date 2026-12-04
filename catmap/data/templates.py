@@ -251,16 +251,16 @@ def interaction_function(coverages,energies,interaction_vector,F,include_derivat
     df_vector = [0]*len(coverages)
     sites = [0]*len(coverages)
     c_tots = [0]*len(coverages)
+
+#    Indices of species (set by the model attribute interaction_coverage_exclude)
+#    whose coverage is left out of theta_tot when evaluating F(theta_tot).
+#    They still interact through epsilon_ij, but do not drive the response function.
+
+    ${coverage_exclude_idxs}
+
     for s in site_info_dict:
         idxs, max_cvg, F_params = site_info_dict[s]
-        ## HACK!
-        ##6 for simplified
-        ##11 for full
-        hack_list = [6] #[11] #[3] #[10] # [5] # idx of H*
-        if hack_list:
-            cvgs = [coverages[j] for j in idxs if j not in hack_list]
-        else:
-            cvgs = [coverages[j] for j in idxs]
+        cvgs = [coverages[j] for j in idxs if j not in coverage_exclude_idxs]
         c_tot_i = sum(cvgs)
         f, df = F(c_tot_i,**F_params)
         for idx in idxs:
@@ -287,7 +287,7 @@ def interaction_function(coverages,energies,interaction_vector,F,include_derivat
             for n,theta_n in enumerate(coverages):
                 df_sum = 0
                 f_sum = 0
-                if n in hack_list:
+                if n in coverage_exclude_idxs:
                     for j,theta_j in enumerate(coverages):
                         f = f_vector[j]
                         ep = epsilon_vector[j]

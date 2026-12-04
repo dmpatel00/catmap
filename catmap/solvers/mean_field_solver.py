@@ -559,6 +559,20 @@ class MeanFieldSolver(SolverBase):
                             idx_dict[key] = [idxs,max_cvg,F_params]
 
         subdict['site_info_dict'] =  'site_info_dict = ' + repr(idx_dict)
+
+        # Species whose coverage is excluded from theta_tot in the
+        # first-order response function F(theta_tot), given by name.
+        exclude = getattr(self, 'interaction_coverage_exclude', None) or []
+        if isinstance(exclude, str):
+            exclude = [exclude]
+        exclude_idxs = []
+        for name in exclude:
+            if name not in surf_species:
+                raise ValueError(
+                    'interaction_coverage_exclude: {} is not an adsorbate or '
+                    'transition state. Valid names: {}'.format(name, surf_species))
+            exclude_idxs.append(surf_species.index(name))
+        subdict['coverage_exclude_idxs'] = 'coverage_exclude_idxs = ' + repr(exclude_idxs)
         return subdict
 
     def rate_equations(self):
