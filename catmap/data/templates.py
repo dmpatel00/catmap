@@ -316,15 +316,17 @@ def interaction_function(coverages,energies,interaction_vector,F,include_derivat
         else:
             dEs = None
     
-    hack_site_dict = {}
-    #hack_site_dict = {1: 3, 6: 7} # change of idx: same changes applied to idx
-    #hack_site_dict = {1: 3, 5: 7, 6: 8} # change of idx: same changes applied to idx
-    if hack_site_dict:
-        for i in hack_site_dict:
-            if Es:
-                Es[hack_site_dict[i]] += Es[i]-energies[i]
-            if dEs:
-                dEs[hack_site_dict[i]] = dEs[i]
+#    Species pairs {i: j} from the model attribute interaction_shift_copy:
+#    the interaction shift of i (Es[i]-energies[i]) is added to the energy of j,
+#    and the derivative row of j is replaced by that of i.
+
+    ${shift_copy_idxs}
+
+    for i in shift_copy_idxs:
+        if Es:
+            Es[shift_copy_idxs[i]] += Es[i]-energies[i]
+        if dEs:
+            dEs[shift_copy_idxs[i]] = dEs[i]
         
     
     E_int = None
