@@ -284,7 +284,7 @@ class MeanFieldSolver(SolverBase):
     def summary_text(self):
         """Stub for producing solver summary.
         """
-        return r"\begin{verbatim}" + "\n".join(self.rate_equations()) + "\n\end{verbatim}"
+        return r"\begin{verbatim}" + "\n".join(self.rate_equations()) + "\n\\end{verbatim}"
 
     def rate_equation_term(self,species_list,rate_string,d_wrt=None,specific_ads_names=None):
         """

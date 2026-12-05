@@ -329,11 +329,11 @@ class MechanismAnalysis(MechanismPlot,ReactionModelWrapper,MapPlot):
                 outfile.write(' '*90+'\n')
         if method!=1:
             if self.energy_type == 'free_energy':
-                ax.set_ylabel('$\Delta G$ [eV]')
+                ax.set_ylabel(r'$\Delta G$ [eV]')
             elif self.energy_type == 'potential_energy':
-                ax.set_ylabel('$\Delta E$ [eV]')
+                ax.set_ylabel(r'$\Delta E$ [eV]')
             if self.energy_type == 'interacting_energy':
-                ax.set_ylabel('$\Delta G_{interacting}$ [eV]')
+                ax.set_ylabel(r'$\Delta G_{interacting}$ [eV]')
             fig.subplots_adjust(**self.subplots_adjust_kwargs)
             MapPlot.save(self,fig,
                     save=save,default_name=self.model_name+'_pathway.pdf')
@@ -346,15 +346,15 @@ class MechanismAnalysis(MechanismPlot,ReactionModelWrapper,MapPlot):
 #                    self.draw(ax)
 #
 #        if self.energy_type == 'free_energy':
-#            ax.set_ylabel('$\Delta G$ [eV]')
+#            ax.set_ylabel(r'$\Delta G$ [eV]')
 #        elif self.energy_type == 'potential_energy':
-#            ax.set_ylabel('$\Delta E$ [eV]')
+#            ax.set_ylabel(r'$\Delta E$ [eV]')
 #        elif self.energy_type == 'enthalpy':
 #                    ax.set_ylabel('$\Delta H$ [eV]')
 #        elif self.energy_type == 'entropy':
 #                    ax.set_ylabel('$T\Delta S$ [eV]')            
 #        if self.energy_type == 'interacting_energy':
-#            ax.set_ylabel('$\Delta G_{interacting}$ [eV]')
+#            ax.set_ylabel(r'$\Delta G_{interacting}$ [eV]')
 #        fig.subplots_adjust(**self.subplots_adjust_kwargs)
 #        MapPlot.save(self,fig,
 #                save=save,default_name=self.model_name+'_pathway.pdf')

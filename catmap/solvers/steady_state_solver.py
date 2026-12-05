@@ -646,7 +646,7 @@ class SteadyStateSolver(MeanFieldSolver, SteadyStateNumbersSolver):
         unoptimized = locs[func_name]
 
         #replace common multiplications with substitution
-        mult_regex = '((?:(?:k(?:f|r)\[\d\]|theta\[\d\]|p\[\d\]|s\[\d\])\*?)+ +)'
+        mult_regex = r'((?:(?:k(?:f|r)\[\d\]|theta\[\d\]|p\[\d\]|s\[\d\])\*?)+ +)'
         opt_strs   = []
         match = re.findall(mult_regex,func_string)
         matches = []

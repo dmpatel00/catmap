@@ -599,7 +599,7 @@ class ReactionModel:
         return rxn_list
 
     def parse_elementary_rxns(self, equations): #
-        """
+        r"""
         Convert elementary reaction strings into structured elementary reaction lists.
 
         :param equations: List of reaction equation strings. 
@@ -758,7 +758,7 @@ class ReactionModel:
         """
         sub_nums = [str(n) for n in range(2,15)]
         ads_def = ads
-        ads = ads.replace('-','\mathrm{-}')
+        ads = ads.replace('-',r'\mathrm{-}')
         if self.species_definitions[ads_def]['type'] == 'site':
             return '*_'+ads
         elif '_' in ads:
@@ -800,7 +800,7 @@ class ReactionModel:
             def texify(ads):
                 return self.texify(ads)
             def leftrightarrow():
-                return ' \leftrightarrow '
+                return r' \leftrightarrow '
             def rightarrow():
                 return r' \rightarrow '
 
@@ -894,18 +894,18 @@ class ReactionModel:
         for spec in self.gas_names:
             energy = self.species_definitions[spec]['formation_energy']
             freqs = [str(round(v*1e3,1)) for v in self.species_definitions[spec].get('frequencies',[])]
-            frequencies = '\parbox[t]{3cm}{'
+            frequencies = r'\parbox[t]{3cm}{'
             while freqs:
                 freq_subset = [freqs.pop(0) for i in range(0,max_freqs) if freqs]
                 frequencies += ', '.join(freq_subset)+r'\\'
             frequencies = frequencies[:-2] + '}'
             def cleanstring(string):
-                return string.replace('\r','').replace('"','').replace("'",'').replace('_','\_').replace('#','\#')
+                return string.replace('\r','').replace('"','').replace("'",'').replace('_',r'\_').replace('#',r'\#')
             ads,site = spec.rsplit('_',1)
             facet = 'gas'
             surf = 'None'
             ref_tag = '_'.join([surf,facet,ads])
-            reference = '\parbox[t]{4cm}{'+cleanstring(self.species_definitions[spec]['formation_energy_source'])+'}'
+            reference = r'\parbox[t]{4cm}{'+cleanstring(self.species_definitions[spec]['formation_energy_source'])+'}'
             spec_tex = '$'+self.texify(spec)+'$'
             tabrow = '&'.join(
                     [spec_tex,'gas',str(
@@ -921,7 +921,7 @@ class ReactionModel:
                     if self.species_definitions[spec].get('frequencies',[]):
                         freqs = [str(round(v*1e3,1))
                                 for v in self.species_definitions[spec].get('frequencies',[])]
-                        frequencies = '\parbox[t]{3cm}{'
+                        frequencies = r'\parbox[t]{3cm}{'
                         while freqs:
                             freq_subset = [freqs.pop(0)
                                     for i in range(0,max_freqs) if freqs]
@@ -938,7 +938,7 @@ class ReactionModel:
                     if str(facet) != facet:
                         facet = ' or '.join(facet)
 
-                    reference = '\parbox[t]{4cm}{'+ \
+                    reference = r'\parbox[t]{4cm}{'+ \
                             cleanstring(ref) + '}'
                     spec_tex = '$'+self.texify(spec)+'$'
                     tabrow = '& '.join(
