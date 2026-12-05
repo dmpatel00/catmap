@@ -31,7 +31,7 @@ dependencies = [
     "mpmath",
     "matplotlib",
     "scipy",
-    "ase",
+    "ase>=3.23",  # earlier ase fails with numpy 2 (np.product)
     "graphviz",
     "tqdm",
 ]
