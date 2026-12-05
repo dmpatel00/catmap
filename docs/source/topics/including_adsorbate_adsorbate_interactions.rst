@@ -453,6 +453,45 @@ model:
    parameters are explicitly specified. Using "average\_self" will fit
    the self interaction parameters assuming that there are
    coverage-dependent average adsorption energies in the input file.
+-  interaction\_coverage\_exclude: ('first\_order' only) List of
+   adsorbate or transition-state names whose coverage is left out of the
+   total site coverage :math:`\theta_{tot}` passed to the interaction
+   response function :math:`F`. The excluded species still interact
+   through the interaction matrix (its energy is shifted by its
+   neighbors, and it shifts theirs), but it does not push the site past
+   the response-function cutoff. This is typically used for small,
+   weakly interacting adsorbates such as H\*. Defaults to an empty list.
+
+   .. code:: python
+
+       interaction_coverage_exclude = ['H_s']
+
+-  noninteracting\_species: ('second\_order' only) List of adsorbate or
+   transition-state names whose own energy receives no interaction
+   correction: its energy stays at the zero-coverage value and its rows
+   and columns of the energy Jacobian are set to (numerically) zero.
+   Other species' energies are not modified, so they still feel this
+   species through the interaction matrix. Defaults to an empty list.
+
+   .. code:: python
+
+       noninteracting_species = ['H_h']
+
+-  interaction\_shift\_copy: ('first\_order' only) Dictionary of
+   ``{source: target}`` species names. After the interaction energies
+   are evaluated, the interaction shift of the source species
+   (:math:`E_{source} - E_{0,source}`) is added to the energy of the
+   target species, and the target's row of derivatives is replaced by
+   the source's. Pairs are applied in the order given. Note that the
+   target keeps its own interaction shift in its energy but not in its
+   derivatives. Defaults to an empty dictionary.
+
+   .. code:: python
+
+       interaction_shift_copy = {'CO_s': 'O-CO_s'}
+
+   For all three attributes an unknown species name raises a
+   ``ValueError`` listing the valid names when the model is compiled.
 
 In addition, the interaction matrix can be included as an output for
 error-checking (this is recommended since the interaction model is still
