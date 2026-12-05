@@ -8,14 +8,11 @@ except ImportError:
     print('Warning! graphviz not imported.')
 from itertools import chain, product
 import sys
-import imp
 try:
-    imp.find_module('tabulate')
+    from tabulate import tabulate
     found_tabulate = True
 except ImportError:
     found_tabulate = False
-if found_tabulate:
-    from tabulate import tabulate
 
 class MechanismAnalysis(MechanismPlot,ReactionModelWrapper,MapPlot):
     """
