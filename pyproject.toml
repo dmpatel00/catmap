@@ -51,3 +51,8 @@ version = { attr = "catmap.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["catmap*"]
+
+[tool.pytest.ini_options]
+markers = [
+    "slow: tutorial models at full resolution (run with --run-slow)",
+]
