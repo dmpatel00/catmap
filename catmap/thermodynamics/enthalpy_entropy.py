@@ -21,6 +21,30 @@ HinderedThermo = catmap.HinderedThermo
 molecule = catmap.molecule
 np = catmap.np
 import csv
+
+
+class _NoModesThermo:
+    """Stand-in for HarmonicThermo when there are no vibrational modes.
+
+    ase >= 3.23 builds a HarmonicThermo from an empty frequency list without
+    a ``modes`` attribute, so every getter raises AttributeError. Older ase
+    returned zero corrections, which this reproduces.
+    """
+    def get_helmholtz_energy(self, temperature, verbose=False):
+        return 0.0
+
+    def get_entropy(self, temperature, verbose=False):
+        return 0.0
+
+    def get_internal_energy(self, temperature, verbose=False):
+        return 0.0
+
+
+def harmonic_thermo(frequencies):
+    """HarmonicThermo that also accepts an empty list of frequencies."""
+    if frequencies is None or len(frequencies) == 0:
+        return _NoModesThermo()
+    return HarmonicThermo(frequencies)
 # copy = catmap.copy
 
 class ThermoCorrections(ReactionModelWrapper):
@@ -504,15 +528,9 @@ class ThermoCorrections(ReactionModelWrapper):
                         if nu < nu_min:
                             frequencies[i] = nu_min[0]
 
-                therm = HarmonicThermo(frequencies)
-                try:
-                    free_energy = therm.get_helmholtz_energy(
-                            temperature,verbose=False)
-                except AttributeError:
-                    warnings.warn('HarmonicThermo.get_free_energy is deprecated.'
-                                   'Update your ASE version.')
-                    free_energy = therm.get_free_energy(
-                            temperature,verbose=False)
+                therm = harmonic_thermo(frequencies)
+                free_energy = therm.get_helmholtz_energy(
+                        temperature,verbose=False)
                 ZPE = sum(frequencies)/2.0
                 dS = therm.get_entropy(temperature,verbose=False)
                 dH = therm.get_internal_energy(temperature,verbose=False) - ZPE
@@ -1821,7 +1839,7 @@ def harmonic_to_shomate(frequencies,Tmin,Tmax,resolution):
     """
     from scipy.interpolate import pchip_interpolate
     frequency_unit_conversion = 1.239842e-4;
-    therm = HarmonicThermo([_*frequency_unit_conversion for _ in frequencies])
+    therm = harmonic_thermo([_*frequency_unit_conversion for _ in frequencies])
     _kJmol2eV = 0.01036427
 
     Ts = np.linspace(Tmin,Tmax,resolution)

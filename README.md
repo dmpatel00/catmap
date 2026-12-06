@@ -6,7 +6,7 @@
 
 ## INSTALLATION
 
-### pip/setup.py
+### pip
 
 CatMap can be installed directly via pip: 
 
@@ -14,9 +14,12 @@ CatMap can be installed directly via pip:
     
 or download/clone the repository and run 
 
-    python setup.py install
+    pip install .
 
-as of the repository root folder.
+from the repository root folder. Use `pip install -e ".[tests]"` for an
+editable install that also installs the test dependencies, then run the
+tests with `pytest tests catmap`. Dependencies are listed in
+`pyproject.toml`; Python 3.9 or newer is required.
 
 ### via add-to Path
 

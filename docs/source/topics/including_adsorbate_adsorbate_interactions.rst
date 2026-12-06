@@ -448,11 +448,74 @@ model:
    by this. Should be floatable. Defaults to 1. Useful for getting model
    to converge.
 -  interaction\_fitting\_mode: Determines how to construct fits to raw
-   data. Can be None (default), 'average\_self'. None implies that
-   CatMAP should not try to automatically do any fitting because the
-   parameters are explicitly specified. Using "average\_self" will fit
-   the self interaction parameters assuming that there are
-   coverage-dependent average adsorption energies in the input file.
+   data. None (default) implies that CatMAP should not try to
+   automatically do any fitting because the parameters are explicitly
+   specified. Otherwise it is one or more of the following keywords,
+   joined with "+" (e.g. 'numerical\_differential+integral'):
+
+   -  'differential': fit the analytical differential adsorption
+      energies of the interaction model to the "formation\_energy"
+      column of the coverage-dependent input data.
+   -  'numerical\_differential': as 'differential', but the model's
+      differential energies are computed by finite differences of its
+      integral energies. The coverage step is set by
+      "numerical\_delta\_theta" (or "delta\_theta" in an adsorbate's
+      species\_definitions entry). Cannot be combined with
+      'differential'.
+   -  'integral': fit the model's integral adsorption energies to the
+      "integral\_formation\_energy" column of the input data.
+
+   'numerical\_differential' and 'integral' need an interaction model
+   that can compute integral energies, which currently means
+   'second\_order'. When both a differential and an integral error are
+   fit, they are summed, with the integral error multiplied by
+   "integral\_error\_fitting\_weight" if it is set.
+
+   .. warning::
+
+      'average\_self' (and 'differential\_self') are **deprecated**.
+      'average\_self' is no longer recognised by the fitting code and
+      fails during fitting with a ``TypeError``. Use the keywords above
+      instead.
+-  interaction\_coverage\_exclude: ('first\_order' only) List of
+   adsorbate or transition-state names whose coverage is left out of the
+   total site coverage :math:`\theta_{tot}` passed to the interaction
+   response function :math:`F`. The excluded species still interact
+   through the interaction matrix (its energy is shifted by its
+   neighbors, and it shifts theirs), but it does not push the site past
+   the response-function cutoff. This is typically used for small,
+   weakly interacting adsorbates such as H\*. Defaults to an empty list.
+
+   .. code:: python
+
+       interaction_coverage_exclude = ['H_s']
+
+-  noninteracting\_species: ('second\_order' only) List of adsorbate or
+   transition-state names whose own energy receives no interaction
+   correction: its energy stays at the zero-coverage value and its rows
+   and columns of the energy Jacobian are set to (numerically) zero.
+   Other species' energies are not modified, so they still feel this
+   species through the interaction matrix. Defaults to an empty list.
+
+   .. code:: python
+
+       noninteracting_species = ['H_h']
+
+-  interaction\_shift\_copy: ('first\_order' only) Dictionary of
+   ``{source: target}`` species names. After the interaction energies
+   are evaluated, the interaction shift of the source species
+   (:math:`E_{source} - E_{0,source}`) is added to the energy of the
+   target species, and the target's row of derivatives is replaced by
+   the source's. Pairs are applied in the order given. Note that the
+   target keeps its own interaction shift in its energy but not in its
+   derivatives. Defaults to an empty dictionary.
+
+   .. code:: python
+
+       interaction_shift_copy = {'CO_s': 'O-CO_s'}
+
+   For all three attributes an unknown species name raises a
+   ``ValueError`` listing the valid names when the model is compiled.
 
 In addition, the interaction matrix can be included as an output for
 error-checking (this is recommended since the interaction model is still
@@ -624,27 +687,29 @@ they can still be included in the analysis (their interaction parameters
 will be estimated from scaling).
 
 You can find the above data table as coverage\_energies.txt in the
-folder for this tutorial. If you make the following changes to
-CO\_oxidation.mkm then the parameters will be determined automatically:
+folder for this tutorial.
 
-.. code:: python
+.. warning::
 
-    input_file = 'coverage_energies.txt'
-    interaction_fitting_mode = 'average_self'
+   This part of the tutorial originally used
+   ``interaction_fitting_mode = 'average_self'``, which fit self
+   interaction parameters to coverage-dependent *average* adsorption
+   energies. That mode is **deprecated** and no longer works: fitting
+   fails with ``TypeError: bad operand type for abs(): 'NoneType'``.
 
-The "average\_self" fitting mode refers to the fact that the energies in
-the input file are average adsorption energies, and that only the self
-interaction parameters will be fit. The only other option is
-"differential\_self" which assumes that the inputs are differential
-adsorption energies and fits self interaction parameters.
+   The current fitting modes (see "interaction\_fitting\_mode" under
+   `Relevant Attributes`_) treat the "formation\_energy" column as a
+   *differential* adsorption energy. The energies in
+   coverage\_energies.txt are average energies, so fitting them with
+   ``interaction_fitting_mode = 'differential'`` runs but does **not**
+   reproduce the self interaction parameters that were input manually
+   above. To fit with the current code, provide differential energies
+   in "formation\_energy" (and, for a 'second\_order' model, integral
+   energies in an "integral\_formation\_energy" column), as in the
+   second-order EtOH tutorial, which uses
+   ``interaction_fitting_mode = 'numerical_differential+integral'``.
 
-Now, if you run mkm\_job.py then you will get the same output as when
-the self interaction parameters were input manually (because the
-parameters were pre-determined by this procedure). If you want to view
-the parameters then you can do so by looking at the
-"self\_interaction\_parameter\_dict" in the CO\_oxidation.log. You
-should notice that they match the parameters that were input manually
-earlier. The advantage of the automatic fitting procedure is that any
+The advantage of the automatic fitting procedure is that any
 changes in the "interaction response function" will automatically be
 compensated for in the fit (i.e. if the smoothing value is decreased,
 cutoff is changed, etc.). It also makes it easier to generalize the

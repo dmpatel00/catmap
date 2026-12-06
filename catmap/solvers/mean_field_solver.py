@@ -284,7 +284,7 @@ class MeanFieldSolver(SolverBase):
     def summary_text(self):
         """Stub for producing solver summary.
         """
-        return r"\begin{verbatim}" + "\n".join(self.rate_equations()) + "\n\end{verbatim}"
+        return r"\begin{verbatim}" + "\n".join(self.rate_equations()) + "\n\\end{verbatim}"
 
     def rate_equation_term(self,species_list,rate_string,d_wrt=None,specific_ads_names=None):
         """
@@ -559,6 +559,39 @@ class MeanFieldSolver(SolverBase):
                             idx_dict[key] = [idxs,max_cvg,F_params]
 
         subdict['site_info_dict'] =  'site_info_dict = ' + repr(idx_dict)
+
+        def species_idx(attr, name):
+            if name not in surf_species:
+                raise ValueError(
+                    '{}: {} is not an adsorbate or transition state. '
+                    'Valid names: {}'.format(attr, name, surf_species))
+            return surf_species.index(name)
+
+        def species_idxs(attr):
+            names = getattr(self, attr, None) or []
+            if isinstance(names, str):
+                names = [names]
+            return [species_idx(attr, name) for name in names]
+
+        # first_order: species whose coverage is excluded from theta_tot
+        # in the response function F(theta_tot).
+        subdict['coverage_exclude_idxs'] = 'coverage_exclude_idxs = ' + \
+            repr(species_idxs('interaction_coverage_exclude'))
+        # second_order: species whose energy is pinned to its zero-coverage
+        # value and whose Jacobian rows/columns are zeroed.
+        subdict['noninteracting_idxs'] = 'noninteracting_idxs = ' + \
+            repr(species_idxs('noninteracting_species'))
+        # first_order: {source: target} pairs; the interaction shift of
+        # source is added to target and target's derivatives are replaced.
+        shift_copy = getattr(self, 'interaction_shift_copy', None) or {}
+        if not isinstance(shift_copy, dict):
+            raise TypeError('interaction_shift_copy must be a dict of '
+                            '{source_species: target_species}')
+        shift_copy_idxs = dict(
+            (species_idx('interaction_shift_copy', src),
+             species_idx('interaction_shift_copy', tgt))
+            for src, tgt in shift_copy.items())
+        subdict['shift_copy_idxs'] = 'shift_copy_idxs = ' + repr(shift_copy_idxs)
         return subdict
 
     def rate_equations(self):

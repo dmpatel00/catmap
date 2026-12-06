@@ -113,7 +113,7 @@ class ParserBase(ReactionModelWrapper):
                                   ' supported in future versions. Please use new '
                                   'species_definitions syntax.')
                     site_names = self.site_definitions[site]
-                    if isinstance(site_names,basestring):
+                    if isinstance(site_names,str):
                         site_names = [site_names]
                     ads_info['site_names'] = site_names
                 if self.site_totals: #Deprecate later...

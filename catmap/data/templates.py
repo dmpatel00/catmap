@@ -251,16 +251,16 @@ def interaction_function(coverages,energies,interaction_vector,F,include_derivat
     df_vector = [0]*len(coverages)
     sites = [0]*len(coverages)
     c_tots = [0]*len(coverages)
+
+#    Indices of species (set by the model attribute interaction_coverage_exclude)
+#    whose coverage is left out of theta_tot when evaluating F(theta_tot).
+#    They still interact through epsilon_ij, but do not drive the response function.
+
+    ${coverage_exclude_idxs}
+
     for s in site_info_dict:
         idxs, max_cvg, F_params = site_info_dict[s]
-        ## HACK!
-        ##6 for simplified
-        ##11 for full
-        hack_list = [6] #[11] #[3] #[10] # [5] # idx of H*
-        if hack_list:
-            cvgs = [coverages[j] for j in idxs if j not in hack_list]
-        else:
-            cvgs = [coverages[j] for j in idxs]
+        cvgs = [coverages[j] for j in idxs if j not in coverage_exclude_idxs]
         c_tot_i = sum(cvgs)
         f, df = F(c_tot_i,**F_params)
         for idx in idxs:
@@ -287,7 +287,7 @@ def interaction_function(coverages,energies,interaction_vector,F,include_derivat
             for n,theta_n in enumerate(coverages):
                 df_sum = 0
                 f_sum = 0
-                if n in hack_list:
+                if n in coverage_exclude_idxs:
                     for j,theta_j in enumerate(coverages):
                         f = f_vector[j]
                         ep = epsilon_vector[j]
@@ -316,15 +316,17 @@ def interaction_function(coverages,energies,interaction_vector,F,include_derivat
         else:
             dEs = None
     
-    hack_site_dict = {}
-    #hack_site_dict = {1: 3, 6: 7} # change of idx: same changes applied to idx
-    #hack_site_dict = {1: 3, 5: 7, 6: 8} # change of idx: same changes applied to idx
-    if hack_site_dict:
-        for i in hack_site_dict:
-            if Es:
-                Es[hack_site_dict[i]] += Es[i]-energies[i]
-            if dEs:
-                dEs[hack_site_dict[i]] = dEs[i]
+#    Species pairs {i: j} from the model attribute interaction_shift_copy:
+#    the interaction shift of i (Es[i]-energies[i]) is added to the energy of j,
+#    and the derivative row of j is replaced by that of i.
+
+    ${shift_copy_idxs}
+
+    for i in shift_copy_idxs:
+        if Es:
+            Es[shift_copy_idxs[i]] += Es[i]-energies[i]
+        if dEs:
+            dEs[shift_copy_idxs[i]] = dEs[i]
         
     
     E_int = None
@@ -411,13 +413,13 @@ def interaction_function(coverages,energies,epsilon,F,include_derivatives=True,i
             term_2[k] += 2*f[s][q_k]*df[s][q_k]*eps_theta_theta[s][q_k]
 
     #combine terms with constant energy to give E_diff
-    #HACK!!!
     E_diff = [a+b for a,b in zip(energies,term_1)]
-    #hack_list = [7,19]
-    hack_list = []
-    if hack_list:
-        for idx in hack_list:
-            E_diff[idx] = energies[idx]
+
+    #species listed in the model attribute noninteracting_species keep
+    #their zero-coverage energy, and their Jacobian rows/columns are zeroed
+    ${noninteracting_idxs}
+    for idx in noninteracting_idxs:
+        E_diff[idx] = energies[idx]
 
     if include_derivatives:
         #compute the jacobian
@@ -446,10 +448,9 @@ def interaction_function(coverages,energies,epsilon,F,include_derivatives=True,i
                                                        f[s][q_k]*d2f[s][q_k]))
                 
                 
-        #HACK
-        if hack_list:
+        if noninteracting_idxs:
             if E_jacob:
-                for idx in hack_list:
+                for idx in noninteracting_idxs:
                     E_jacob[idx] = [1.e-50]*N_ads
                     for i in range(N_ads):
                         E_jacob[i][idx] = 1.e-50

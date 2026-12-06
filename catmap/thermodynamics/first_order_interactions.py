@@ -58,7 +58,7 @@ class FirstOrderInteractions(ReactionModelWrapper):
                 #This is due to poor error handling elsewhere... if self.fit() raises
                 # a ValueError it looks like a convergence issue. While this hack 
                 # is not ideal, it at least isolates the problem to within self.fit()
-                raise UserWarning('Parameter fitting failed with ValueError: '+inst.message)
+                raise UserWarning('Parameter fitting failed with ValueError: '+str(inst))
 
     def get_energy_error(self, epsilon_ij, theta, Ediff, Eint, 
             parameter_name, surface_name):
@@ -172,8 +172,10 @@ class FirstOrderInteractions(ReactionModelWrapper):
                 error += err_norm
             return error/len(theta_list)
         print('testing {} %% {} %% {} %% {} %% {}'.format(theta_list,E_diffs,E_ints,param_name,surf_name))
-        minimize = lambda x: target_function(x,theta_list,E_diffs,E_ints,
-                param_name,surf_name)
+        # fmin passes a length-1 array; numpy >= 2 will not assign that
+        # to a single matrix element, so reduce it to a scalar.
+        minimize = lambda x: target_function(np.asarray(x).item(),theta_list,
+                E_diffs,E_ints,param_name,surf_name)
 
         x0 = getattr(self,'cross_interaction_initial_guess',0)
         if x0 is None:
@@ -359,7 +361,7 @@ class FirstOrderInteractions(ReactionModelWrapper):
                 underdetermined = [k for k in new_underdetermined]
                 for key in underdetermined:
                     params = eval(key)
-                    params = [pi for pi in params if pi not in fitting_info.keys()+user_inputs]
+                    params = [pi for pi in params if pi not in list(fitting_info.keys())+user_inputs]
                     if len(params) == 1: #then we can do fitting
                         param = params[0]
                         if param not in user_inputs:
