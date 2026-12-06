@@ -7,7 +7,7 @@ name = "python-catmap"
 dynamic = ["version"]
 description = "Catalysis Micro-kinetic Analysis Package (CatMAP)"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = "GPL-3.0-only"
 license-files = ["COPYING.txt"]
 authors = [{ name = "Andrew J. Medford", email = "ajmedfor@slac.stanford.edu" }]

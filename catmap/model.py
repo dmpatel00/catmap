@@ -721,10 +721,11 @@ class ReactionModel:
         gas_names = list(set(gas_names))
         adsorbate_names = list(set(adsorbate_names))
         transition_state_names = list(set(transition_state_names))
-        site_names = tuple(set(site_names))
-        for ts in transition_state_names:
-            if ts in gas_names + adsorbate_names:
-                transition_state_names.remove(ts)
+        # sorted so that the order (used for indexing in the solvers) does
+        # not depend on Python's per-process string-hash randomization
+        site_names = tuple(sorted(set(site_names)))
+        transition_state_names = [ts for ts in transition_state_names
+                                  if ts not in gas_names + adsorbate_names]
         def sort_list(species_list):
             """
             .. todo:: __doc__

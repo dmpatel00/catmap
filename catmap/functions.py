@@ -23,7 +23,9 @@ def get_composition(species_string):
     species_string = species_string.replace('ele','')
     try:
         symbs = string2symbols(species_string)
-        for a in set(symbs):
+        # sorted: the key order decides the order of atomic_reservoir_list
+        # (initial guesses), which must not depend on string-hash randomization
+        for a in sorted(set(symbs)):
             composition[a] = symbs.count(a)
     except ValueError:
         composition = None
@@ -652,6 +654,16 @@ def fetch_all_output_variables():
         node = ast.parse(unsource)
         f = node.body[0]
 
+        def string_value(node):
+            """Return node's value if it is a string literal, else None.
+
+            (ast.Constant.s is deprecated and also returns non-string
+            constants such as True.)
+            """
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                return node.value
+            return None
+
         class IfLister(ast.NodeVisitor):
             """ast.NodeVisitor subclass that extracts string  keywords
             from a function that parses keyword variables using
@@ -661,12 +673,12 @@ def fetch_all_output_variables():
                 """Override default behavior for visiting an if-statement.
                 """
                 if hasattr(node.test, 'left'):
-                    if hasattr(node.test.left, 's'):
-                        keywords.append(node.test.left.s)  # Done
+                    if string_value(node.test.left) is not None:
+                        keywords.append(string_value(node.test.left))  # Done
                     elif hasattr(node.test, 'comparators'):
                         for comparator in node.test.comparators:
-                            if hasattr(comparator, 's'):
-                                keywords.append(comparator.s)
+                            if string_value(comparator) is not None:
+                                keywords.append(string_value(comparator))
                             else:
                                 pass  # dead-end
                     else:
@@ -677,11 +689,12 @@ def fetch_all_output_variables():
                         if hasattr(node.test.func.value, 'args'):
                             if hasattr(node.test.func.value.args[0], 'elts'):
                                 for elt in node.test.func.value.args[0].elts:
-                                    keywords.append(elt.s)
+                                    if string_value(elt) is not None:
+                                        keywords.append(string_value(elt))
                 elif hasattr(node.test, 'values'):
                     for elt in node.test.values:
-                        if hasattr(elt, 'left') and hasattr(elt.left, 's'):
-                            keywords.append(elt.left.s)
+                        if hasattr(elt, 'left') and string_value(elt.left) is not None:
+                            keywords.append(string_value(elt.left))
                 else:
                     pass  # dead-end
 

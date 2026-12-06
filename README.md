@@ -1,4 +1,4 @@
-[![Build Status](https://travis-ci.org/SUNCAT-Center/catmap.svg)](https://travis-ci.org/SUNCAT-Center/catmap)
+[![tests](https://github.com/dmpatel00/catmap/actions/workflows/tests.yml/badge.svg)](https://github.com/dmpatel00/catmap/actions/workflows/tests.yml)
 [![Software License](https://img.shields.io/badge/license-GPLv3-brightgreen.svg?style=flat-square)](COPYING.txt)
 [![Documentation Status](https://readthedocs.org/projects/catmap/badge/?version=latest)](http://catmap.readthedocs.org/en/latest/?badge=latest)
 
@@ -6,44 +6,30 @@
 
 ## INSTALLATION
 
-### pip
+CatMAP requires Python 3.10 or newer. Its dependencies (numpy, scipy,
+mpmath, matplotlib, ase, graphviz, tqdm) are listed in `pyproject.toml`
+and installed automatically by pip.
 
-CatMap can be installed directly via pip: 
+Install directly from GitHub:
 
     pip install --upgrade https://github.com/SUNCAT-Center/catmap/zipball/master
-    
-or download/clone the repository and run 
+
+or clone the repository and run, from its root folder:
 
     pip install .
 
-from the repository root folder. Use `pip install -e ".[tests]"` for an
-editable install that also installs the test dependencies, then run the
-tests with `pytest tests catmap`. Dependencies are listed in
-`pyproject.toml`; Python 3.9 or newer is required.
+For development, use an editable install with the test dependencies and
+run the test suite:
 
-### via add-to Path
+    pip install -e ".[tests]"
+    pytest tests catmap
 
-To use the package add this directory to the PYTHONPATH, e.g. in bash
-shell:
+Installing [gmpy2](https://pypi.org/project/gmpy2/) is optional; mpmath
+uses it automatically, which speeds up the arbitrary-precision solvers.
 
-    export PYTHONPATH=$HOME/THIS_FOLDER_PATH:$PYTHONPATH
+Check the installation with:
 
-or in cshell:
-
-    setenv PYTHONPATH $HOME/THIS_FOLDER_PATH:$PYTHONPATH
-
-You will need to ensure that you are running python version 2.5 or
-greater, and that the mpmath, numpy, scipy, ase, and matplotlib python
-libraries are installed. A significant speed increase can also be
-obtained by including the gmpy package.
-
-The installation can be verified by starting python and typing the
-following commands:
-
-    import numpy
-    import mpmath
-    import matplotlib
-    import catmap
+    python -c "import catmap; print(catmap.__version__)"
 
 See the [documentation](http://catmap.readthedocs.org) for more details
 and tutorials.

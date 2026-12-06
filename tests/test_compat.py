@@ -1,5 +1,6 @@
 """Regression tests for Python >= 3.12 / numpy >= 2 compatibility."""
 import importlib
+import os
 import shutil
 from pathlib import Path
 
@@ -107,3 +108,85 @@ def test_harmonic_adsorbate_with_frequencyless_transition_states(tmp_path, monke
     assert frequencyless  # the case this test is about
     for s in m.adsorbate_names + m.transition_state_names:
         assert np.isfinite(float(corrections[s]))
+
+
+def test_select_gas_vibrations():
+    """catmap picks gas vibrations itself so results do not depend on the
+    ase version (older ase kept the last N, newer keeps the highest N and
+    rejects short lists)."""
+    from catmap.thermodynamics.enthalpy_entropy import select_gas_vibrations
+    # CO: linear, 2 atoms -> 1 vibration; keep the highest
+    assert select_gas_vibrations([0.269, 0.01], 'linear', 2) == [0.269]
+    # H2O: nonlinear, 3 atoms -> 3 vibrations; extra low modes dropped
+    assert sorted(select_gas_vibrations([0.2, 0.001, 0.45, 0.002, 0.46], 'nonlinear', 3)) \
+        == [0.2, 0.45, 0.46]
+    # too few: keep all of them
+    assert select_gas_vibrations([0.1, 0.2], 'nonlinear', 9) == [0.1, 0.2]
+    assert select_gas_vibrations([], 'monatomic', 1) == []
+
+
+def test_ideal_gas_thermo_short_and_long_lists():
+    from ase.build import molecule
+    from catmap.thermodynamics.enthalpy_entropy import ideal_gas_thermo
+    # ethanol needs 21 vibrations; catmap's built-in data has 19
+    etoh = molecule('CH3CH2OH')
+    short = [0.01 * i for i in range(1, 20)]
+    H = ideal_gas_thermo(short, 'nonlinear', etoh, symmetrynumber=1,
+                         spin=0).get_enthalpy(500., verbose=False)
+    assert np.isfinite(H)
+    # an oversized, unsorted list gives the same result as the highest modes
+    co = molecule('CO')
+    kw = dict(symmetrynumber=1, spin=0)
+    H_long = ideal_gas_thermo([0.269, 0.01], 'linear', co, **kw).get_enthalpy(500., verbose=False)
+    H_exact = ideal_gas_thermo([0.269], 'linear', co, **kw).get_enthalpy(500., verbose=False)
+    assert H_long == pytest.approx(H_exact)
+
+
+def test_fetch_all_output_variables_only_strings():
+    """`if True in [...]` in solver_base leaked True into the list, which
+    broke sorting output_variables = ['all']."""
+    from catmap.functions import fetch_all_output_variables
+    variables = fetch_all_output_variables()
+    assert variables and all(isinstance(v, str) for v in variables)
+    assert 'production_rate' in variables
+    sorted(set(variables))
+
+
+ORR_THERMO = Path(__file__).parent.parent / 'tutorials' / 'electrochemistry' / 'ORR_thermo'
+
+
+def test_species_and_site_order_independent_of_hash_seed(tmp_path):
+    """site_names and the element order of species compositions (which sets
+    the order of atomic_reservoir_list, i.e. the initial guesses) came from
+    unsorted sets, so they changed with PYTHONHASHSEED and the ORR tutorial
+    solved or failed depending on the run."""
+    import subprocess
+    import sys
+    for f in ['ORR.mkm', 'make_input.py']:
+        shutil.copy(ORR_THERMO / f, tmp_path)
+    # make the catmap under test importable from tmp_path
+    repo_root = str(Path(__file__).parent.parent)
+    base_env = dict(os.environ, PYTHONWARNINGS='ignore',
+                    PYTHONPATH=os.pathsep.join(
+                        [repo_root] + [p for p in [os.environ.get('PYTHONPATH')] if p]))
+    subprocess.run([sys.executable, 'make_input.py'], cwd=tmp_path, check=True,
+                   capture_output=True, env=base_env)
+    code = ("from catmap import ReactionModel; m = ReactionModel(setup_file='ORR.mkm'); "
+            "print(repr((tuple(m.site_names), tuple(m.adsorbate_names), "
+            "tuple(m.transition_state_names), tuple(m.gas_names), "
+            "[list(d.items()) for d in m.atomic_reservoir_list])))")
+    outputs = set()
+    for seed in ['0', '1', '6', '42']:
+        env = dict(base_env, PYTHONHASHSEED=seed)
+        res = subprocess.run([sys.executable, '-c', code], cwd=tmp_path, env=env,
+                             check=True, capture_output=True, text=True)
+        outputs.add(res.stdout.strip().splitlines()[-1])
+    assert len(outputs) == 1
+    sites = eval(outputs.pop())[0]
+    assert list(sites) == sorted(sites)
+
+
+def test_get_composition_order():
+    from catmap.functions import get_composition
+    assert list(get_composition('OOH')) == ['H', 'O']
+    assert get_composition('CH3CH2OH') == {'C': 2, 'H': 6, 'O': 1}

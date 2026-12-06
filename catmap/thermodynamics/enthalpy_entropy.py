@@ -40,6 +40,41 @@ class _NoModesThermo:
         return 0.0
 
 
+try:
+    import inspect as _inspect
+    _IDEAL_GAS_HAS_VIB_SELECTION = 'vib_selection' in \
+        _inspect.signature(IdealGasThermo.__init__).parameters
+except (TypeError, ValueError):
+    _IDEAL_GAS_HAS_VIB_SELECTION = False
+
+
+def select_gas_vibrations(frequencies, geometry, natoms):
+    """Vibrational energies to pass to IdealGasThermo.
+
+    A molecule has 3N-5 (linear) or 3N-6 (nonlinear) vibrations and a
+    monatomic gas none. If more energies are given, the highest ones are
+    kept; if fewer, all are kept. Doing the selection here gives the same
+    result on every ase version: ase <= 3.26 kept the *last* energies of an
+    oversized list, while newer ase keeps the highest and raises an error
+    for a list that is too short.
+    """
+    frequencies = list(frequencies)
+    n_vib = {'monatomic': 0,
+             'linear': 3*natoms - 5,
+             'nonlinear': 3*natoms - 6}[geometry]
+    if len(frequencies) > n_vib:
+        frequencies = sorted(frequencies)[len(frequencies) - n_vib:]
+    return frequencies
+
+
+def ideal_gas_thermo(frequencies, geometry, atoms, **kwargs):
+    """IdealGasThermo with catmap's choice of vibrational energies."""
+    vibs = select_gas_vibrations(frequencies, geometry, len(atoms))
+    if _IDEAL_GAS_HAS_VIB_SELECTION:
+        kwargs['vib_selection'] = 'all'
+    return IdealGasThermo(vibs, geometry, atoms=atoms, **kwargs)
+
+
 def harmonic_thermo(frequencies):
     """HarmonicThermo that also accepts an empty list of frequencies."""
     if frequencies is None or len(frequencies) == 0:
@@ -225,26 +260,32 @@ class ThermoCorrections(ReactionModelWrapper):
 
         # Generate energy for fake echem transition states after all other corrections
         if len(self.echem_transition_state_names) > 0:
-            #save H and OH correction dicts:
-            G_H_save=correction_dict['H_g']
-            G_OH_save=correction_dict['OH_g']
-            #reset G_H and G_OH, they should NOT depend on pH here
-            #because the TS is calculated here from the BEP scaling
-            #but BEP scaling should be done with delta mu_0 (no concentrations considered)
-            #the concentrations only need to be considered for the free energies
-            #
-            G_H2 = self._electronic_energy_dict['H2_g'] + self._correction_dict['H2_g']
-            G_H = 0.5*G_H2
-            G_H2O = self._electronic_energy_dict['H2O_g'] + self._correction_dict['H2O_g']
-            H2O_index = self.gas_names.index('H2O_g')
-            G_OH = G_H2O - G_H
-            correction_dict['H_g'] = G_H
-            correction_dict['OH_g'] = G_OH
+            # Models using the H_g/OH_g convention: BEP scaling of the TS
+            # should use delta mu_0, so temporarily reset G_H and G_OH to
+            # their pH-independent values. Models using pe_g have no H_g or
+            # OH_g entries and need no reset.
+            reset_H_OH = 'H_g' in correction_dict and 'OH_g' in correction_dict
+            if reset_H_OH:
+                #save H and OH correction dicts:
+                G_H_save=correction_dict['H_g']
+                G_OH_save=correction_dict['OH_g']
+                #reset G_H and G_OH, they should NOT depend on pH here
+                #because the TS is calculated here from the BEP scaling
+                #but BEP scaling should be done with delta mu_0 (no concentrations considered)
+                #the concentrations only need to be considered for the free energies
+                #
+                G_H2 = self._electronic_energy_dict['H2_g'] + self._correction_dict['H2_g']
+                G_H = 0.5*G_H2
+                G_H2O = self._electronic_energy_dict['H2O_g'] + self._correction_dict['H2O_g']
+                G_OH = G_H2O - G_H
+                correction_dict['H_g'] = G_H
+                correction_dict['OH_g'] = G_OH
             echem_thermo_dict = self.generate_echem_TS_energies()
             add_dict_in_place(correction_dict, echem_thermo_dict)
-            #correct back
-            correction_dict['H_g']=G_H_save
-            correction_dict['OH_g']=G_OH_save
+            if reset_H_OH:
+                #correct back
+                correction_dict['H_g']=G_H_save
+                correction_dict['OH_g']=G_OH_save
 
         return correction_dict
 
@@ -331,7 +372,7 @@ class ThermoCorrections(ReactionModelWrapper):
             #modelling; they are implicitly included in the
             #rate expressions via the thermodynamic derivations.
             atoms = atoms_dict[gas]
-            therm = IdealGasThermo(
+            therm = ideal_gas_thermo(
                     freq_dict[gas], geometry,
                     atoms=atoms, symmetrynumber=symmetry,
                     spin=spin)

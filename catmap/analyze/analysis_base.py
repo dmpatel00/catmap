@@ -234,6 +234,10 @@ class MapPlot:
 
         .. todo:: __doc__
         """
+        # title/title_size are for ax.set_title below; current matplotlib
+        # rejects unknown keyword arguments to the plot function.
+        title = plot_args.pop('title', None)
+        title_size = plot_args.pop('title_size', None)
         if not ax:
             fig = plt.figure()
             ax = fig.add_subplot(111)
@@ -376,13 +380,13 @@ class MapPlot:
             ax.set_xlim(descriptor_ranges[0])
             ax.set_ylim(descriptor_ranges[1])
 
-        if 'title' in plot_args and plot_args['title']:
-            if 'title_size' not in plot_args:
+        if title:
+            if title_size is None:
                 n_pts = self.plot_size*72
-                font_size = min([n_pts/len(plot_args['title']),14])
+                font_size = min([n_pts/len(title),14])
             else:
-                font_size = plot_args['title_size']
-            ax.set_title(plot_args['title'],size=font_size)
+                font_size = title_size
+            ax.set_title(title,size=font_size)
 
         if getattr(self,'n_xticks',None):
             ax.xaxis.set_major_locator(MaxNLocator(self.n_xticks))
