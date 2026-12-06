@@ -227,6 +227,11 @@ class ThermoCorrections(ReactionModelWrapper):
             add_dict_in_place(correction_dict, thermo_dict)
         return correction_dict
 
+    def pH_shift(self):
+        """Free-energy shift per pH unit, kB*T*ln(10) in eV (0.0592 eV at
+        298.15 K). Used to convert between the SHE and RHE scales."""
+        return float(self._kB)*float(self.temperature)*log(10)
+
     def _get_echem_corrections(self, correction_dict):
         """
         Perform the thermodynamic corrections relevant to electrochemistry but
@@ -236,11 +241,10 @@ class ThermoCorrections(ReactionModelWrapper):
         if any(ads in ['ele_g', 'H_g', 'OH_g'] for ads in list(self.species_definitions.keys())):
             G_H2 = self._electronic_energy_dict['H2_g'] + self._correction_dict['H2_g']
             if self.potential_reference_scale=='SHE':
-                G_H = 0.5*G_H2 - .0592*self.pH/298.14*self.temperature
+                G_H = 0.5*G_H2 - self.pH_shift()*self.pH
             elif self.potential_reference_scale=='RHE':
                 G_H = 0.5*G_H2
             G_H2O = self._electronic_energy_dict['H2O_g'] + self._correction_dict['H2O_g']
-            H2O_index = self.gas_names.index('H2O_g')
             G_OH = G_H2O - G_H # Do not need Kw, just need to make sure equilibria are satisfied
             correction_dict['H_g'] = G_H
             correction_dict['OH_g'] = G_OH
@@ -939,7 +943,7 @@ class ThermoCorrections(ReactionModelWrapper):
             #-- IS and FS are no invariant with pH
             #-- but deltaa mu^0 does now depend
             if self.potential_reference_scale=='RHE':
-                G_TS -= beta*.0592/298.14*self.temperature*self.pH
+                G_TS -= beta*self.pH_shift()*self.pH
             # make sure we're "correcting" the right value
             assert(self._electronic_energy_dict[echem_TS]) == 0.
             self._correction_dict[echem_TS] = 0.
@@ -1007,7 +1011,7 @@ class ThermoCorrections(ReactionModelWrapper):
                     + beta * (voltage - voltage_ref)
             #self.temperature=300
             if self.potential_reference_scale=='RHE':
-                thermo_dict[TS] -= beta*.0592/298.14*self.temperature*self.pH #/298.14*self.temperature
+                thermo_dict[TS] -= beta*self.pH_shift()*self.pH
         return thermo_dict
 
     def reversible_kinetics_electrochemical(self):
@@ -1112,7 +1116,7 @@ class ThermoCorrections(ReactionModelWrapper):
             #- voltage_ref)
             #self.temperature=300
             if self.potential_reference_scale=='RHE':
-                thermo_dict[TS] -= beta*.0592*self.pH/298.14*self.temperature
+                thermo_dict[TS] -= beta*self.pH_shift()*self.pH
 
         #set maximum value for chem. prefactor
         #for TS in TS_names_chem:
@@ -1153,7 +1157,7 @@ class ThermoCorrections(ReactionModelWrapper):
         if self.potential_reference_scale == 'SHE':
             voltage = self.voltage
         elif self.potential_reference_scale == 'RHE':
-            voltage = self.voltage - 0.0592*self.temperature/298.14 * self.pH
+            voltage = self.voltage - self.pH_shift()*self.pH
         #this is x,y with x = potential and y = sigma (muC/cm^2)
         if type(self.sigma_input)==str:
             data_sigma=self.read_comsol(self.sigma_input)
@@ -1204,7 +1208,7 @@ class ThermoCorrections(ReactionModelWrapper):
         if self.potential_reference_scale == 'SHE':
             voltage = self.voltage
         elif self.potential_reference_scale == 'RHE':
-            voltage = self.voltage - 0.0592*self.temperature/298.14 * self.pH
+            voltage = self.voltage - self.pH_shift()*self.pH
         #sigma is always on SHE scale
         sigma = self.sigma(self.sigma_input,self.voltage)
         #this is x,y with x = potential and y = sigma (muC/cm^2)
@@ -1298,7 +1302,7 @@ class ThermoCorrections(ReactionModelWrapper):
         if self.potential_reference_scale == 'SHE':
             voltage = self.voltage
         elif self.potential_reference_scale == 'RHE':
-            voltage = self.voltage - 0.0592*self.temperature/298.14 * self.pH
+            voltage = self.voltage - self.pH_shift()*self.pH
         #this is x,y with x = potential and y = sigma (muC/cm^2)
         if type(self.sigma_input)==str:
             #use comsol data files sigma-v

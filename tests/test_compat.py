@@ -190,3 +190,53 @@ def test_get_composition_order():
     from catmap.functions import get_composition
     assert list(get_composition('OOH')) == ['H', 'O']
     assert get_composition('CH3CH2OH') == {'C': 2, 'H': 6, 'O': 1}
+
+
+# ------------------------------------------------------------- pH shift
+
+HER = Path(__file__).parent.parent / 'tutorials' / 'electrochemistry' / 'HER'
+KB = 8.617332478e-5  # eV/K, as in catmap.model
+
+
+def _her_corrections(tmp_path, monkeypatch, scale, pH, T):
+    for f in ['HER.mkm', 'HER_input.txt']:
+        shutil.copy(HER / f, tmp_path)
+    monkeypatch.chdir(tmp_path)
+    m = ReactionModel(setup_file='HER.mkm')
+    m.temperature = T
+    m.potential_reference_scale = scale
+    m.pH = pH
+    m.thermodynamics.get_thermodynamic_corrections(descriptors=[0, 0])
+    return m, {k: float(v) for k, v in m._correction_dict.items()}
+
+
+def test_pH_shift_is_kBT_ln10():
+    """The SHE/RHE conversion used a hardcoded 0.0592*T/298.14."""
+    import math
+    from catmap.thermodynamics import ThermoCorrections
+    m = ReactionModel()
+    thermo = ThermoCorrections(m)
+    for T in (298.15, 300., 500.):
+        m.temperature = T
+        assert thermo.pH_shift() == pytest.approx(KB * T * math.log(10), rel=1e-12)
+    m.temperature = 298.15
+    assert thermo.pH_shift() == pytest.approx(0.05916, abs=1e-5)
+
+
+@pytest.mark.parametrize('T', [300., 450.])
+def test_echem_transition_states_she_vs_rhe(tmp_path, monkeypatch, T):
+    """Electrochemical transition states differ between the RHE and SHE
+    scales by beta*kB*T*ln(10)*pH."""
+    import math
+    pH = 7
+    m, rhe = _her_corrections(tmp_path, monkeypatch, 'RHE', pH, T)
+    _, she = _her_corrections(tmp_path, monkeypatch, 'SHE', pH, T)
+    expected = -m.beta * pH * KB * T * math.log(10)
+    echem_ts = [s for s in rhe if '-' in s and 'pe' in s.split('_')[0].split('-')]
+    assert echem_ts
+    for s in rhe:
+        diff = rhe[s] - she[s]
+        if s in echem_ts:
+            assert diff == pytest.approx(expected, rel=1e-9), s
+        else:
+            assert diff == pytest.approx(0, abs=1e-12), s
