@@ -873,22 +873,17 @@ class MeanFieldSolver(SolverBase):
         type:
         coverages: list
         """
+        # Subtract at the model's (mpmath) precision: converting to float
+        # first loses everything below ~1e-16, so an almost full site came
+        # out as rounding noise (sometimes negative) and so did every
+        # directional rate involving it. Same expression as site_string_list.
         site_cvgs = {}
-        site_eqs = self.site_string_list()  # get the eqns to calculate empty site coverages
-
-        for site, eq in zip(self._rxm.site_names, site_eqs):    # get all the site names in the model
-            eq_list = eq[1:-1].split(' - ')
-            res = 0.
-            if 'mpf' in eq_list[0]:
-                res = float(eq_list[0][eq_list[0].index('(\'')+2:eq_list[0].index('\')')])
-            elif 'theta' in eq_list[0]:
-                res = float(self._coverage[int(eq_list[0][eq_list[0].index('[')+1:eq_list[0].index(']')])])
-            for species in eq_list[1:]:
-                if 'mpf' in species:
-                    res -= float(species[species.index('(\'')+2:species.index('\')')])
-                elif 'theta' in species:
-                    res -= float(self._coverage[int(species[species.index('[')+1:species.index(']')])])
-            site_cvgs[site] = res
+        for site in self._rxm.site_names:
+            free = self._mpfloat(self.species_definitions[site]['total'])
+            for idx, ads in enumerate(self.adsorbate_names):
+                if self.species_definitions[ads]['site'] == site:
+                    free -= self._mpfloat(self._coverage[idx])
+            site_cvgs[site] = float(free)
         return site_cvgs
 
     def get_elem_ec(self,rxn_num,rxn_parameters,direction): ##rxn_num based on zero-index
