@@ -237,7 +237,7 @@ class MechanismAnalysis(MechanismPlot,ReactionModelWrapper,MapPlot):
                                 for ipp,pp in enumerate(self.elementary_rxns[step-1]):
                                     #iterates over all chemicals contained in educt, ts or product
                                     for ipp2,pp2 in enumerate(pp):
-                                        if pp2 not in ['H_g','ele_g','OH_g','t','s','H2O_g']:
+                                        if pp2 not in self.get_generated_echem_species() + ['t','s','H2O_g']:
                                             ij+=1
                                             tmp_str=''
                                             if ipp==1 and ipp2==0:

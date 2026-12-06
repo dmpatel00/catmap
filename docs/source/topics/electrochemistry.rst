@@ -52,6 +52,41 @@ described in the tutorials:
    formula. This is a very crude process that is described in
    ``catmap/thermodynamics/enthalpy_entropy.py``.
 
+Protons and hydroxide ions
+--------------------------
+
+On the SHE scale (``potential_reference_scale = 'SHE'``, the default), an
+electron transfer is written with ``ele_g`` together with a fictitious
+proton or hydroxide gas, e.g. ``'H_g + ele_g + *_s -> H-ele_s -> H_s'``
+in the electrons tutorial. CatMAP generates the free energies of these
+species from the computational hydrogen electrode:
+
+.. math::
+
+   G(\mathrm{H^+}) &= \tfrac{1}{2} G(\mathrm{H_2}) - k_B T \ln(10)\,\mathrm{pH} \\
+   G(\mathrm{OH^-}) &= G(\mathrm{H_2O}) - G(\mathrm{H^+})
+
+The pH term is left out on the RHE scale. Like ``pe_g`` and ``ele_g``,
+these species get no thermal corrections of their own and should not be
+given energies in the input file.
+
+-  ``proton_species`` (default ``'H_g'``) and ``hydroxide_species``
+   (default ``'OH_g'``) set the names of the two species. A renamed species
+   must be a gas (name ending in ``_g``) that appears in
+   ``rxn_expressions``, and needs an explicit composition if its name is
+   not a chemical formula, e.g.::
+
+      rxn_expressions = ['Hplus_g + ele_g + *_s -> H-ele_s -> H_s', ...]
+      species_definitions['Hplus_g'] = {'pressure': 1.0, 'composition': {'H': 1}}
+      proton_species = 'Hplus_g'
+
+-  A model with a proton or hydroxide species needs ``H2_g`` as the
+   hydrogen reference, and a model with a hydroxide species also needs
+   ``H2O_g``. CatMAP raises an error naming the missing gas otherwise.
+
+Examples
+--------
+
 There are a few provided examples of using electrochemistry in CatMAP in
 the tutorials/electrochemistry directory. The HER example shows the
 hydrogen evolution reaction in the low-coverage limit, and the provided

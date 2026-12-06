@@ -1,0 +1,8 @@
+surface_name	site_name	species_name	formation_energy	bulk_structure	frequencies	other_parameters	reference
+None	gas	H2O	0.0	None	[]	[]	ref
+None	gas	H2	0.0	None	[]	[]	ref
+None	gas	O2	4.92	None	[]	[]	ref
+Pt	111	OH	0.9	fcc	[]	[]	made up
+Pt	111	O	2.4	fcc	[]	[]	made up
+Pt	111	OH-ele	1.2	fcc	[]	[]	made up
+Pt	111	OH-OH-ele	2.7	fcc	[]	[]	made up

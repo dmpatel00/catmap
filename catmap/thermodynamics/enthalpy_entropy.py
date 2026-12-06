@@ -232,22 +232,49 @@ class ThermoCorrections(ReactionModelWrapper):
         298.15 K). Used to convert between the SHE and RHE scales."""
         return float(self._kB)*float(self.temperature)*log(10)
 
+    def _hydrogen_electrode_energies(self, include_pH=True):
+        """Free energies of the proton and hydroxide species present in the
+        model (attributes proton_species / hydroxide_species, default H_g
+        and OH_g), from the computational hydrogen electrode:
+
+            G(proton)    = 1/2 G(H2_g) [- kB*T*ln(10)*pH on the SHE scale]
+            G(hydroxide) = G(H2O_g) - G(proton)
+
+        With include_pH=False the pH shift is left out (standard state, as
+        used for the BEP scaling of electrochemical transition states)."""
+        proton = self.get_proton_species()
+        hydroxide = self.get_hydroxide_species()
+        species = self.species_definitions
+        energies = {}
+        if proton not in species and hydroxide not in species:
+            return energies
+
+        def free_energy(gas, needed_for):
+            if gas not in self._electronic_energy_dict or gas not in self._correction_dict:
+                raise ValueError(
+                    '{} is needed as the reference for {} (computational '
+                    'hydrogen electrode) but is not a gas in the model. Add it '
+                    'to rxn_expressions.'.format(gas, needed_for))
+            return self._electronic_energy_dict[gas] + self._correction_dict[gas]
+
+        G_H = 0.5*free_energy('H2_g', proton if proton in species else hydroxide)
+        if include_pH and self.potential_reference_scale == 'SHE':
+            G_H -= self.pH_shift()*self.pH
+        if proton in species:
+            energies[proton] = G_H
+        if hydroxide in species:
+            # Do not need Kw, just need to make sure equilibria are satisfied
+            energies[hydroxide] = free_energy('H2O_g', hydroxide) - G_H
+        return energies
+
     def _get_echem_corrections(self, correction_dict):
         """
         Perform the thermodynamic corrections relevant to electrochemistry but
         are not specific to any particular mode.
         """
-        # pH corrections to proton and hydroxide species
-        if any(ads in ['ele_g', 'H_g', 'OH_g'] for ads in list(self.species_definitions.keys())):
-            G_H2 = self._electronic_energy_dict['H2_g'] + self._correction_dict['H2_g']
-            if self.potential_reference_scale=='SHE':
-                G_H = 0.5*G_H2 - self.pH_shift()*self.pH
-            elif self.potential_reference_scale=='RHE':
-                G_H = 0.5*G_H2
-            G_H2O = self._electronic_energy_dict['H2O_g'] + self._correction_dict['H2O_g']
-            G_OH = G_H2O - G_H # Do not need Kw, just need to make sure equilibria are satisfied
-            correction_dict['H_g'] = G_H
-            correction_dict['OH_g'] = G_OH
+        # computational hydrogen electrode: free energies of the proton and
+        # hydroxide species (for SHE including the pH shift)
+        correction_dict.update(self._hydrogen_electrode_energies(include_pH=True))
         # pressure corrections to species in the echem double layer based on kH
         if 'dl' in list(self.species_definitions.keys()):
             dl_species = [spec for spec in list(self.species_definitions.keys())
@@ -264,32 +291,17 @@ class ThermoCorrections(ReactionModelWrapper):
 
         # Generate energy for fake echem transition states after all other corrections
         if len(self.echem_transition_state_names) > 0:
-            # Models using the H_g/OH_g convention: BEP scaling of the TS
-            # should use delta mu_0, so temporarily reset G_H and G_OH to
-            # their pH-independent values. Models using pe_g have no H_g or
-            # OH_g entries and need no reset.
-            reset_H_OH = 'H_g' in correction_dict and 'OH_g' in correction_dict
-            if reset_H_OH:
-                #save H and OH correction dicts:
-                G_H_save=correction_dict['H_g']
-                G_OH_save=correction_dict['OH_g']
-                #reset G_H and G_OH, they should NOT depend on pH here
-                #because the TS is calculated here from the BEP scaling
-                #but BEP scaling should be done with delta mu_0 (no concentrations considered)
-                #the concentrations only need to be considered for the free energies
-                #
-                G_H2 = self._electronic_energy_dict['H2_g'] + self._correction_dict['H2_g']
-                G_H = 0.5*G_H2
-                G_H2O = self._electronic_energy_dict['H2O_g'] + self._correction_dict['H2O_g']
-                G_OH = G_H2O - G_H
-                correction_dict['H_g'] = G_H
-                correction_dict['OH_g'] = G_OH
+            # Models using a proton/hydroxide species: BEP scaling of the TS
+            # should use delta mu_0, so temporarily use their pH-independent
+            # free energies. Models using pe_g have neither and need no reset.
+            #the concentrations only need to be considered for the free energies
+            saved = {}
+            for sp, G0 in self._hydrogen_electrode_energies(include_pH=False).items():
+                saved[sp] = correction_dict[sp]
+                correction_dict[sp] = G0
             echem_thermo_dict = self.generate_echem_TS_energies()
             add_dict_in_place(correction_dict, echem_thermo_dict)
-            if reset_H_OH:
-                #correct back
-                correction_dict['H_g']=G_H_save
-                correction_dict['OH_g']=G_OH_save
+            correction_dict.update(saved)
 
         return correction_dict
 
@@ -362,8 +374,7 @@ class ThermoCorrections(ReactionModelWrapper):
 
         for gas in gas_names:
             # Hard coding corrections for fictitious gas molecules used in echem
-            if gas in ['pe_g', 'ele_g', 'H_g', 'OH_g',
-                        self.proton_species, self.hydroxide_species]:
+            if gas in self.get_echem_fictitious_species():
                 thermo_dict[gas] = 0.
                 self._zpe_dict[gas] = 0.
                 self._enthalpy_dict[gas] = 0.
