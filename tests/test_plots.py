@@ -219,3 +219,61 @@ def test_free_energy_diagram_mechanisms_dict(co_model):
     legend = fig.axes[0].get_legend()
     assert [t.get_text() for t in legend.get_texts()] == ['Pt', 'Au']
     assert set(ma.data_dict) == {'CO on steps'}
+
+
+# ------------------------------------------------------------ point labels
+
+from catmap.analyze import point_labels  # noqa: E402
+
+
+def _boxes(fig, ax):
+    fig.canvas.draw()
+    r = fig.canvas.get_renderer()
+    return [(t, t.get_window_extent(r)) for t in ax.texts if t.get_visible()], r
+
+
+def test_surface_labels_clear_of_markers_edges_and_each_other(co_model):
+    fig = vector_map(co_model, 'coverage').plot(save=False)
+    ax = fig.axes[0]
+    boxes, r = _boxes(fig, ax)
+    assert len(boxes) == len(co_model.descriptor_dict)
+    ax_box = ax.get_window_extent(r)
+    for i, (t, b) in enumerate(boxes):
+        assert ax_box.x0 <= b.x0 and b.x1 <= ax_box.x1, t.get_text()
+        assert ax_box.y0 <= b.y0 and b.y1 <= ax_box.y1, t.get_text()
+        for t2, b2 in boxes[i+1:]:
+            assert not b.overlaps(b2), (t.get_text(), t2.get_text())
+        for x, y in co_model.descriptor_dict.values():
+            px, py = ax.transData.transform((x, y))
+            assert not b.contains(px, py), (t.get_text(), x, y)
+
+
+def test_labels_flip_near_the_right_and_top_edges():
+    fig, ax = plt.subplots()
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    pts = {'mid': (0.5, 0.5), 'right': (0.97, 0.5), 'top': (0.5, 0.97)}
+    anns = {k: point_labels.label_point(ax, x, y, k) for k, (x, y) in pts.items()}
+    fig.canvas.draw()
+    assert anns['mid'].get_horizontalalignment() == 'left'
+    assert anns['mid'].get_verticalalignment() == 'bottom'
+    assert anns['right'].get_horizontalalignment() == 'right'
+    assert anns['top'].get_verticalalignment() == 'top'
+
+
+def test_crowded_points_get_separate_labels():
+    fig, ax = plt.subplots()
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.plot([0.5, 0.51], [0.5, 0.5], 'o')
+    point_labels.label_points(ax, [0.5, 0.51], [0.5, 0.5], ['Pd', 'Pt'])
+    (_, b1), (_, b2) = _boxes(fig, ax)[0]
+    assert not b1.overlaps(b2)
+
+
+def test_explicit_label_position_is_kept():
+    fig, ax = plt.subplots()
+    ann = point_labels.label_point(ax, 0.5, 0.5, 'Pt', xytext=(-20, -20),
+                                   textcoords='offset points')
+    fig.canvas.draw()
+    assert tuple(ann.xyann) == (-20, -20)

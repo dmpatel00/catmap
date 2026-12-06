@@ -43,6 +43,7 @@ def get_colors(n_colors,version='new'):
             return longlist[0:n_colors]
 
 from .labels import text_length
+from .point_labels import label_point
 
 
 def log_colorbar_ticks(min_val, max_val, n_ticks):
@@ -229,10 +230,14 @@ class MapPlot:
                 elif dim == 2:
                     x,y = self.descriptor_dict[key]
                 if None not in [x,y]:
+                    marker_size = plt.rcParams['lines.markersize']
                     if pt_kwargs is not None:
                         ax.errorbar(x,y,**pt_kwargs)
+                        marker_size = pt_kwargs.get(
+                            'markersize', pt_kwargs.get('ms', marker_size))
                     if lab_kwargs is not None:
-                        ax.annotate(key,[x,y],**lab_kwargs)
+                        label_point(ax, x, y, key, marker_size=marker_size,
+                                    **lab_kwargs)
             if dim == 1:
                 ax.set_xlim(self.descriptor_ranges[0])
             elif dim == 2:
@@ -959,7 +964,9 @@ class ScalingPlot:
                 if y and y != None:
                     ax.plot(x,y,'o',color=col,markersize=10,mec=None)
                     if self.show_surface_labels:
-                        ax.annotate(sf,[x,y],color=col,**self.label_args)
+                        label_args = dict(self.label_args)
+                        label_args.setdefault('color', col)
+                        label_point(ax, x, y, sf, marker_size=10, **label_args)
                     num_y_vals.append(y)
             if self.show_titles:
                 ax.set_title('$'+ads+'$',size=self.title_size)
