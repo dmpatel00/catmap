@@ -82,7 +82,9 @@ given energies in the input file.
 
 -  A model with a proton or hydroxide species needs ``H2_g`` as the
    hydrogen reference, and a model with a hydroxide species also needs
-   ``H2O_g``. CatMAP raises an error naming the missing gas otherwise.
+   ``H2O_g``. If no reaction uses them, CatMAP adds them to the gases
+   automatically (at 1 bar unless ``species_definitions`` gives a
+   pressure); their energies must be in the input file.
 
 Examples
 --------
