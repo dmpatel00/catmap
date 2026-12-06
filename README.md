@@ -6,7 +6,7 @@
 
 ## INSTALLATION
 
-CatMAP requires Python 3.9 or newer. Its dependencies (numpy, scipy,
+CatMAP requires Python 3.10 or newer. Its dependencies (numpy, scipy,
 mpmath, matplotlib, ase, graphviz, tqdm) are listed in `pyproject.toml`
 and installed automatically by pip.
 

@@ -1,5 +1,6 @@
 """Regression tests for Python >= 3.12 / numpy >= 2 compatibility."""
 import importlib
+import os
 import shutil
 from pathlib import Path
 
@@ -149,3 +150,35 @@ def test_fetch_all_output_variables_only_strings():
     assert variables and all(isinstance(v, str) for v in variables)
     assert 'production_rate' in variables
     sorted(set(variables))
+
+
+ORR_THERMO = Path(__file__).parent.parent / 'tutorials' / 'electrochemistry' / 'ORR_thermo'
+
+
+def test_species_and_site_order_independent_of_hash_seed(tmp_path):
+    """site_names came from an unsorted set, so its order (used for indexing
+    in the solvers) changed with PYTHONHASHSEED and the ORR tutorial solved
+    or failed depending on the run."""
+    import subprocess
+    import sys
+    for f in ['ORR.mkm', 'make_input.py']:
+        shutil.copy(ORR_THERMO / f, tmp_path)
+    # make the catmap under test importable from tmp_path
+    repo_root = str(Path(__file__).parent.parent)
+    base_env = dict(os.environ, PYTHONWARNINGS='ignore',
+                    PYTHONPATH=os.pathsep.join(
+                        [repo_root] + [p for p in [os.environ.get('PYTHONPATH')] if p]))
+    subprocess.run([sys.executable, 'make_input.py'], cwd=tmp_path, check=True,
+                   capture_output=True, env=base_env)
+    code = ("from catmap import ReactionModel; m = ReactionModel(setup_file='ORR.mkm'); "
+            "print(repr((tuple(m.site_names), tuple(m.adsorbate_names), "
+            "tuple(m.transition_state_names), tuple(m.gas_names))))")
+    outputs = set()
+    for seed in ['0', '1', '6', '42']:
+        env = dict(base_env, PYTHONHASHSEED=seed)
+        res = subprocess.run([sys.executable, '-c', code], cwd=tmp_path, env=env,
+                             check=True, capture_output=True, text=True)
+        outputs.add(res.stdout.strip().splitlines()[-1])
+    assert len(outputs) == 1
+    sites = eval(outputs.pop())[0]
+    assert list(sites) == sorted(sites)
