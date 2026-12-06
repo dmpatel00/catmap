@@ -46,6 +46,26 @@ from .labels import text_length, species_label
 from .point_labels import label_point
 
 
+def grid_shape(n_panels, n_columns=None):
+    """(rows, columns) for n_panels subplots. With n_columns given, that
+    many columns; otherwise the grid with the fewest empty slots among
+    ceil(sqrt(n)) and ceil(sqrt(n)) + 1 columns (the squarer one on a tie),
+    e.g. 3 -> 1x3, 5 -> 2x3, 7 -> 2x4, 14 -> 3x5."""
+    n_panels = max(int(n_panels), 1)
+    if n_columns:
+        cols = max(1, min(int(n_columns), n_panels))
+        return int(np.ceil(n_panels/float(cols))), cols
+    base = int(np.ceil(np.sqrt(n_panels)))
+    best = None
+    for cols in (base, base + 1):
+        cols = min(cols, n_panels)
+        rows = int(np.ceil(n_panels/float(cols)))
+        empty = rows*cols - n_panels
+        if best is None or empty < best[0]:
+            best = (empty, rows, cols)
+    return best[1], best[2]
+
+
 def log_colorbar_ticks(min_val, max_val, n_ticks):
     """Integer exponents between min_val and max_val, at multiples of a
     round step (1, 2, 5, 10, 20, ...) chosen so that there are at most
@@ -161,6 +181,9 @@ class MapPlot:
                         colormap=plt.cm.YlGnBu_r,
                         axis_label_decimals=2,
                         log_scale=False,
+                        colorbar_label=None,
+                        colorbar_label_kwargs=None,
+                        n_columns=None,
                         descriptor_labels=['X_descriptor', 'Y_descriptor'],
                         # white edge: visible on any map color
                         default_descriptor_pt_args={'marker': 'o',
@@ -400,6 +423,9 @@ class MapPlot:
             ax.set_xlim(descriptor_ranges[0])
             ax.set_xlabel(self.descriptor_labels[0])
             ax.set_ylim([float(self.min), float(self.max)])
+            y_label = self._value_label(log=False)  # a log axis, not log units
+            if y_label:
+                ax.set_ylabel(y_label)
         elif dim == 2:
             if self.colorbar:
                 if log_scale:
@@ -417,10 +443,11 @@ class MapPlot:
                 cbar = fig.colorbar(mappable=plot,ticks=cbar_nums,
                         cax=cax,extend=plot_args['extend'])
                 cbar.ax.set_yticklabels(cbar_labels)
-                if getattr(self,'colorbar_label',None):
+                cbar_label = self._value_label(log_scale)
+                if cbar_label:
                     cbar_kwargs = (self.colorbar_label_kwargs or
                                    {'rotation': -90, 'va': 'bottom'})
-                    cbar.ax.set_ylabel(self.colorbar_label,**cbar_kwargs)
+                    cbar.ax.set_ylabel(cbar_label,**cbar_kwargs)
             if self.descriptor_labels:
                 ax.set_xlabel(self.descriptor_labels[0])
                 ax.set_ylabel(self.descriptor_labels[1])
@@ -446,6 +473,17 @@ class MapPlot:
         self.plot_descriptor_pts(mapp,rxn_index,ax=ax,plot_in=plot_in)
         return ax
 
+    def default_value_label(self, log=False):
+        """Label for the plotted quantity when colorbar_label is not set
+        (None: no label)."""
+        return None
+
+    def _value_label(self, log=False):
+        # colorbar_label = '' turns the label off
+        if self.colorbar_label is not None:
+            return self.colorbar_label
+        return self.default_value_label(log=log)
+
     def plot_separate(self,mapp,ax_list=None,indices=None,
             overlay_map = None,**plot_single_kwargs):
         """
@@ -461,13 +499,7 @@ class MapPlot:
         n_plots = len(indices)
 
         if not ax_list:
-            x = int(np.sqrt(n_plots))
-            if x*x < n_plots:
-                y = x+1
-            else:
-                y = x
-            if x*y < n_plots:
-                x = x+1
+            x, y = grid_shape(n_plots, self.n_columns)  # rows, columns
             if self.colorbar:
                 fig = plt.figure(
                         figsize=(y*self.plot_size*1.25,x*self.plot_size))
@@ -912,6 +944,7 @@ class ScalingPlot:
         # leave out species whose scaled energy does not depend on the
         # descriptors (all surfaces would sit at the same x)
         self.skip_constant = False
+        self.n_columns = None  # panels per row (None: chosen automatically)
 
     def plot(self, ax_list=None, plot_size=4.0, save=None):
         """
@@ -958,10 +991,8 @@ class ScalingPlot:
         else:
             extra = 0
         if not ax_list:
-            spx = round(np.sqrt(len(ads_names)+extra))
-            spy = round(np.sqrt(len(ads_names)+extra))
-            if spy*spx < len(ads_names)+extra:
-                spy+= 1
+            spx, spy = grid_shape(len(ads_names) + extra,
+                                  getattr(self, 'n_columns', None))
             fig = plt.figure(figsize=(spy*plot_size,spx*plot_size))
             ax_list = [fig.add_subplot(spx,spy,i+1)
                     for i in range(len(ads_names))]

@@ -90,6 +90,11 @@ class VectorMap(MapPlot, ReactionModelWrapper):
             include_indices = include_idxs
         return include_indices
 
+    def default_value_label(self, log=False):
+        """e.g. 'coverage [ML]', or 'log10(rate / s^-1)' on a log color
+        scale; set colorbar_label to replace it ('' for none)."""
+        return plot_labels.value_label(self.plot_variable, log=log)
+
     def get_labels(self):
         """
         .. todo:: __doc__
@@ -117,7 +122,9 @@ class VectorMap(MapPlot, ReactionModelWrapper):
         else:
             self.map_plot_labels = self.get_labels()
         if not self.descriptor_labels:
-            self.descriptor_labels = self.descriptor_names
+            self.descriptor_labels = [
+                plot_labels.descriptor_label(n, self._rxm)
+                if self.pretty_labels else n for n in self.descriptor_names]
         if self.plot_mode == 'separate':
             fig = self.plot_separate(mapp,ax_list,indices=include_indices)
         elif self.plot_mode == 'single':

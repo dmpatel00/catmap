@@ -365,3 +365,80 @@ def test_scaling_plot_skip_constant(co_model):
     sa.skip_constant = True
     n_skipped = len(_scaling_axes(sa.plot(save=False)))
     assert n_skipped == n_default - 1
+
+
+# --------------------------------------------- default labels, panel grid
+
+from catmap.analyze.analysis_base import grid_shape  # noqa: E402
+
+
+@pytest.mark.parametrize('name, expected', [
+    ('O_s', r'E(O*$_{\mathrm{s}}$) [eV]'),  # several site types: site shown
+    ('OH_a', r'E(OH*$_{\mathrm{a}}$) [eV]'),
+    ('temperature', 'T [K]'),
+    ('logPressure', r'log$_{10}$(P / bar)'),
+    ('voltage', 'U [V]'),
+])
+def test_descriptor_label(name, expected):
+    assert labels.descriptor_label(name, _TwoSiteModel()) == expected
+
+
+@pytest.mark.parametrize('variable, log, expected', [
+    ('rate', True, r'log$_{10}$(rate / s$^{-1}$)'),
+    ('rate', False, r'rate [s$^{-1}$]'),
+    ('coverage', False, 'coverage [ML]'),
+    ('selectivity', True, r'log$_{10}$(selectivity)'),
+    ('some_new_output', False, 'some new output'),
+])
+def test_value_label(variable, log, expected):
+    assert labels.value_label(variable, log=log) == expected
+
+
+def test_default_axis_and_colorbar_labels(co_model):
+    fig = vector_map(co_model, 'production_rate').plot(save=False)
+    ax = fig.axes[0]
+    assert ax.get_xlabel() == r'E(O*$_{\mathrm{s}}$) [eV]'
+    assert ax.get_ylabel() == r'E(CO*$_{\mathrm{s}}$) [eV]'
+    ylabels = [a.get_ylabel() for a in fig.axes]
+    assert r'log$_{10}$(production rate / s$^{-1}$)' in ylabels
+
+
+def test_colorbar_label_follows_plot_variable(co_model):
+    vm = vector_map(co_model, 'coverage')
+    assert 'coverage [ML]' in [a.get_ylabel() for a in vm.plot(save=False).axes]
+    vm.plot_variable, vm.log_scale, vm.min, vm.max = 'rate', True, 1e-25, 1e3
+    ylabels = [a.get_ylabel() for a in vm.plot(save=False).axes]
+    assert r'log$_{10}$(rate / s$^{-1}$)' in ylabels and 'coverage [ML]' not in ylabels
+
+
+def test_colorbar_label_can_be_turned_off(co_model):
+    fig = vector_map(co_model, 'coverage', colorbar_label='').plot(save=False)
+    assert 'coverage [ML]' not in [a.get_ylabel() for a in fig.axes]
+
+
+def test_user_descriptor_labels_kept(co_model):
+    fig = vector_map(co_model, 'coverage',
+                     descriptor_labels=['x [eV]', 'y [eV]']).plot(save=False)
+    assert fig.axes[0].get_xlabel() == 'x [eV]'
+
+
+@pytest.mark.parametrize('n, shape', [
+    (1, (1, 1)), (2, (1, 2)), (3, (1, 3)), (4, (2, 2)), (5, (2, 3)),
+    (7, (2, 4)), (9, (3, 3)), (10, (2, 5)), (14, (3, 5)), (16, (4, 4)),
+])
+def test_grid_shape(n, shape):
+    assert grid_shape(n) == shape
+
+
+def test_grid_shape_columns():
+    assert grid_shape(5, 2) == (3, 2)
+    assert grid_shape(3, 10) == (1, 3)
+
+
+def test_n_columns(co_model):
+    def map_axes(fig):
+        return [a for a in fig.axes if a.get_title()]
+    fig = vector_map(co_model, 'coverage', n_columns=1).plot(save=False)
+    axes = map_axes(fig)
+    assert len(axes) > 1
+    assert len({round(a.get_position().x0, 3) for a in axes}) == 1

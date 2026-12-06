@@ -93,3 +93,55 @@ def text_length(label):
     """Approximate number of characters a mathtext label displays as."""
     stripped = re.sub(r'\\[a-zA-Z]+', 'x', label)
     return len(re.sub(r'[\$\{\}\^_,\\]', '', stripped))
+
+
+# ------------------------------------------------------------ axis labels
+
+_THERMO_DESCRIPTORS = {
+    'temperature': 'T [K]',
+    'pressure': 'P [bar]',
+    'logPressure': r'log$_{10}$(P / bar)',
+    'voltage': 'U [V]',
+    'pH': 'pH',
+}
+
+
+def descriptor_label(name, model=None):
+    """Axis label for a descriptor: E(O*) [eV] for a species energy,
+    T [K], U [V], ... for thermodynamic descriptors."""
+    if name in _THERMO_DESCRIPTORS:
+        return _THERMO_DESCRIPTORS[name]
+    definitions = getattr(model, 'species_definitions', None) or {}
+    if name in definitions or '_' in str(name):
+        return 'E(%s) [eV]' % species_label(name, model)
+    return str(name)
+
+
+# quantity name and unit of each output variable
+_OUTPUT_QUANTITIES = {
+    'coverage': ('coverage', 'ML'),
+    'rate': ('rate', r's$^{-1}$'),
+    'directional_rates': ('rate', r's$^{-1}$'),
+    'production_rate': ('production rate', r's$^{-1}$'),
+    'consumption_rate': ('consumption rate', r's$^{-1}$'),
+    'turnover_frequency': ('TOF', r's$^{-1}$'),
+    'selectivity': ('selectivity', None),
+    'rate_control': ('degree of rate control', None),
+    'selectivity_control': ('degree of selectivity control', None),
+    'rxn_order': ('reaction order', None),
+    'apparent_activation_energy': ('apparent activation energy', 'eV'),
+    'free_energy': ('free energy', 'eV'),
+    'interacting_energy': ('interacting energy', 'eV'),
+    'interaction_matrix': ('interaction', 'eV'),
+    'frequency': ('frequency', r'cm$^{-1}$'),
+}
+
+
+def value_label(variable, log=False):
+    """Label for the plotted quantity of an output variable: 'rate [s^-1]',
+    or 'log10(rate / s^-1)' for a color scale in log10 units."""
+    name, unit = _OUTPUT_QUANTITIES.get(
+        variable, (str(variable).replace('_', ' '), None))
+    if log:
+        return r'log$_{10}$(%s)' % (name + ' / ' + unit if unit else name)
+    return '%s [%s]' % (name, unit) if unit else name
