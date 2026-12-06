@@ -113,7 +113,7 @@ class TableParser(ParserBase):
                    if self.species_definitions[k].get('type',None) != 'site']
 
         for adsdef in all_ads:
-            if adsdef in ['ele_g', 'H_g', 'OH_g']:
+            if adsdef in self.get_generated_echem_species():
                 continue  # Ignore electrochemical species that should not be manually defined.
             ads = self.species_definitions[adsdef].get('name',None)
             if ads is None:
@@ -188,7 +188,7 @@ class TableParser(ParserBase):
                    if self.species_definitions[k].get('type',None) != 'site']
 
         for adsdef in all_ads:
-            if adsdef in ['ele_g', 'H_g', 'OH_g']:
+            if adsdef in self.get_generated_echem_species():
                 continue  # Ignore electrochemical species that should not be manually defined.
             ads = self.species_definitions[adsdef].get('name',None)
             if ads is None:
