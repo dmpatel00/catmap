@@ -37,7 +37,8 @@ described in the tutorials:
    ``beta = 0.5``.  This value can be defined for each elementary step through
    a reaction-specific flag like ``;prefactor=None, beta=0.45`` at the end of
    the corresponding reaction expression string.  See the ORR tutorials for an example
-   of this notation.
+   of this notation.  How ``beta`` applies to oxidation steps depends on how the
+   transition state is given; see `Transfer coefficient`_ below.
 -  In the .mkm file, ``electrochemical_thermo_mode`` can be specified to
    one of three possible values (defaults to
    ``simple_electrochemical``): ``simple_electrochemical``,
@@ -85,6 +86,35 @@ given energies in the input file.
    ``H2O_g``. If no reaction uses them, CatMAP adds them to the gases
    automatically (at 1 bar unless ``species_definitions`` gives a
    pressure); their energies must be in the input file.
+
+Transfer coefficient
+--------------------
+
+``beta`` sets how much of a change in the step's free energy, for
+example from the potential, carries over to its transition state.
+Forward and reverse barriers share one transition state, so if one
+direction of an electron-transfer step has transfer coefficient
+:math:`\beta`, the other direction has :math:`1-\beta`. Which direction
+``beta`` belongs to depends on how the transition state is given:
+
+-  **Explicit transition states** (named species containing ``pe`` or
+   ``ele``, such as ``'O* + pe_g <-> O-pe* -> OH*'``): ``beta`` is the
+   transfer coefficient of the *reduction* direction, however the step is
+   written. The barrier of the reduction changes by :math:`\beta e U` and
+   that of the oxidation by :math:`-(1-\beta) e U`. For an oxidation step
+   such as ``'OH_g + *_s <-> OH-ele_s <-> OH_s + ele_g'``, ``beta = 0.3``
+   therefore gives the oxidation an effective transfer coefficient of 0.7.
+-  **Generated transition states** (the ``^0.26eV_a`` notation): ``beta``
+   is the transfer coefficient of the step *in the direction it is
+   written*. The transition-state free energy is
+   :math:`G_\mathrm{TS} = G_\mathrm{IS} + E_a + \beta\,\Delta G`,
+   where :math:`\Delta G = G_\mathrm{FS} - G_\mathrm{IS}` and
+   :math:`E_a` is the given barrier (the barrier where :math:`\Delta G=0`).
+   An oxidation written as an oxidation gets ``beta``; written as a
+   reduction, its oxidation direction gets ``1 - beta``.
+
+With the symmetric default ``beta = 0.5`` both conventions give the same
+result.
 
 Examples
 --------

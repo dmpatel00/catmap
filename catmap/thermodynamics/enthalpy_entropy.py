@@ -909,7 +909,9 @@ class ThermoCorrections(ReactionModelWrapper):
 
     def generate_echem_TS_energies(self):
         """
-        Give real energies to the fake echem transition states
+        Give real energies to the fake echem transition states:
+        G_TS = G_IS + barrier + beta*(G_FS - G_IS), so beta is the transfer
+        coefficient of the step in the direction it is written.
         """
         echem_TS_names = self.echem_transition_state_names
         voltage = self.voltage
@@ -978,6 +980,10 @@ class ThermoCorrections(ReactionModelWrapper):
         """
         Calculate electrochemical (potential) corrections to free energy. Transition state energies are corrected by a beta*voltage term, 
         ele_g and pe are corrected by potential.
+
+        beta is the transfer coefficient of the reduction direction,
+        whichever way the step is written: reduction barriers change by
+        beta*U and oxidation barriers by -(1 - beta)*U.
         """
         thermo_dict = {}
         gas_names = [gas for gas in self.gas_names if gas.split('_')[0] in ['pe', 'ele']]

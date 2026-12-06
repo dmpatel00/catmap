@@ -181,6 +181,38 @@ def test_oer_anodic_slope(tmp_path, beta):
     assert slope == pytest.approx((1 - beta) / (KB * 300), rel=0.02)
 
 
+@pytest.mark.parametrize('ts, written, coefficient', [
+    ('explicit', 'oxidation', '1-beta'),
+    ('explicit', 'reduction', '1-beta'),
+    ('generated', 'oxidation', 'beta'),
+    ('generated', 'reduction', '1-beta'),
+])
+def test_oer_transfer_coefficient_convention(tmp_path, ts, written, coefficient):
+    """The beta convention documented in docs/source/topics/electrochemistry.rst:
+    for explicit transition states beta belongs to the reduction direction;
+    for generated (^barrier) transition states, to the direction written."""
+    beta = 0.3
+    ts1, ts2 = ('OH-ele_s', 'OH-OH-ele_s') if ts == 'explicit' else ('^1.0eV_s',) * 2
+
+    def edit(text):
+        if written == 'oxidation':
+            r1 = '"OH_g + *_s <-> {} <-> OH_s + ele_g"'.format(ts1)
+            r2 = '"OH_s + OH_g <-> {} <-> O_s + H2O_g + ele_g"'.format(ts2)
+        else:
+            r1 = '"OH_s + ele_g <-> {} <-> OH_g + *_s"'.format(ts1)
+            r2 = '"O_s + H2O_g + ele_g <-> {} <-> OH_s + OH_g"'.format(ts2)
+        return (text.replace('"OH_g + *_s <-> OH-ele_s <-> OH_s + ele_g"', r1)
+                    .replace('"OH_s + OH_g <-> OH-OH-ele_s <-> O_s + H2O_g + ele_g"', r2))
+    m = run(tmp_path, OER, 'input.mkm', edit, beta=beta,
+            descriptor_ranges=[[0.9, 1.0], [300, 300]], resolution=[2, 1])
+    (U0, r0), (U1, r1) = by_voltage(m, 'rate')[1]
+    # the oxidation runs forward if written as one, backward otherwise
+    assert (r0[0] > 0) == (written == 'oxidation')
+    slope = math.log(abs(r1[0] / r0[0])) / (U1 - U0)
+    alpha = beta if coefficient == 'beta' else 1 - beta
+    assert slope == pytest.approx(alpha / (KB * 300), rel=0.02)
+
+
 # ------------------------------------------------------------------ errors
 
 def test_reference_gas_added_when_no_reaction_uses_it(tmp_path):
