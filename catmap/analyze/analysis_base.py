@@ -42,6 +42,30 @@ def get_colors(n_colors,version='new'):
             longlist= new_colors*n_colors
             return longlist[0:n_colors]
 
+from .labels import text_length
+
+
+def log_colorbar_ticks(min_val, max_val, n_ticks):
+    """Integer exponents between min_val and max_val, at multiples of a
+    round step (1, 2, 5, 10, 20, ...) chosen so that there are at most
+    about n_ticks of them, e.g. -25, -20, ..., 0 rather than -25, -21, ..."""
+    lo, hi = int(np.ceil(min_val)), int(np.floor(max_val))
+    if hi <= lo:  # less than about a decade: no round exponents to show
+        return np.linspace(min_val, max_val, 3)
+    n_ticks = max(int(n_ticks), 2)
+    step = 1
+    for magnitude in (1, 10, 100, 1000):
+        for base in (1, 2, 5):
+            step = base*magnitude
+            if (hi//step - (lo + step - 1)//step) + 1 <= n_ticks:
+                break
+        else:
+            continue
+        break
+    first = -(-lo//step)*step
+    return np.arange(first, hi + 1, step)
+
+
 def boltzmann_vector(energy_list,vector_list,temperature):
     """
     Create a vector which is a Boltzmann average of the vector_list weighted
@@ -283,13 +307,21 @@ class MapPlot:
                 plot_args['extend'] = 'neither'
 
         if self.log_scale and dim == 2:
-            maparray = np.log10(maparray)
-            min_val = np.log10(float(self.min))
-            max_val = np.log10(float(self.max))
-            if min_val < -200:
-                min_val = max(maparray.min(),-200)
-            elif max_val == np.inf:
-                max_val = min(maparray.max(),200)
+            # values <= 0 cannot be shown on a log scale; they are drawn at
+            # the lower end of the color scale
+            with np.errstate(divide='ignore', invalid='ignore'):
+                maparray = np.log10(maparray)
+            maparray[~(maparray > -np.inf)] = -np.inf  # NaN from x < 0
+            finite = maparray[np.isfinite(maparray)]
+            with np.errstate(divide='ignore', invalid='ignore'):
+                min_val = np.log10(float(self.min))
+                max_val = np.log10(float(self.max))
+            if not min_val >= -200:  # also catches NaN/-inf from min <= 0
+                min_val = max(finite.min(), -200) if finite.size else -200
+            if not max_val <= 200:
+                max_val = min(finite.max(), 200) if finite.size else 200
+            if not max_val > min_val:
+                max_val = min_val + 1
         else:
             min_val = self.min
             max_val = self.max
@@ -337,6 +369,15 @@ class MapPlot:
                 # we look at the first element if it is
                 # a list.
                 levels = np.linspace(min_val,max_val,min(eff_res if type(eff_res) is int else eff_res[0],25))
+            # The data are clipped to [min_val, max_val]; values exactly on
+            # the outer levels would otherwise flicker between the end band
+            # and the over/under color with rounding noise.
+            levels = np.array(levels, dtype=float)
+            eps = 1e-9*max(abs(max_val - min_val), 1.)
+            if levels[0] >= min_val:
+                levels[0] = min_val - eps
+            if levels[-1] <= max_val:
+                levels[-1] = max_val + eps
 
             plot_in = [np.linspace(*x_range+[eff_res[0]]),
                     np.linspace(*y_range+[eff_res[1]]),z,levels]
@@ -353,11 +394,8 @@ class MapPlot:
             ax.set_ylim([float(self.min), float(self.max)])
         elif dim == 2:
             if self.colorbar:
-                if log_scale: #take only integer tick labels
-                    cbar_nums = list(range(int(min_val),int(max_val)+1))
-                    mod = max(int(len(cbar_nums)/self.n_ticks), 1)
-                    cbar_nums = [n for i,n in enumerate(cbar_nums) if not i%mod]
-                    cbar_nums = np.array(cbar_nums)
+                if log_scale:
+                    cbar_nums = log_colorbar_ticks(min_val, max_val, self.n_ticks)
                 else:
                     cbar_nums = np.linspace(min_val,max_val,self.n_ticks)
                 formatstring = '%.'+str(self.axis_label_decimals)+'g'
@@ -372,8 +410,9 @@ class MapPlot:
                         cax=cax,extend=plot_args['extend'])
                 cbar.ax.set_yticklabels(cbar_labels)
                 if getattr(self,'colorbar_label',None):
-                    cbar_kwargs = getattr(self,'colorbar_label_kwargs',{'rotation':-90})
-                    cbar_ax.set_ylabel(self.colorbar_label,**cbar_kwargs)
+                    cbar_kwargs = (self.colorbar_label_kwargs or
+                                   {'rotation': -90, 'va': 'bottom'})
+                    cbar.ax.set_ylabel(self.colorbar_label,**cbar_kwargs)
             if self.descriptor_labels:
                 ax.set_xlabel(self.descriptor_labels[0])
                 ax.set_ylabel(self.descriptor_labels[1])
@@ -382,8 +421,11 @@ class MapPlot:
 
         if title:
             if title_size is None:
-                n_pts = self.plot_size*72
-                font_size = min([n_pts/len(title),14])
+                # shrink long titles to fit the axes width (~0.55 em per
+                # character, axes ~80% of the figure cell)
+                n_pts = 0.8*self.plot_size*72
+                font_size = min(n_pts/(0.55*max(text_length(title), 1)), 14)
+                font_size = max(font_size, 7)
             else:
                 font_size = title_size
             ax.set_title(title,size=font_size)
@@ -499,10 +541,11 @@ class MapPlot:
             fig = ax.get_figure()
 
         if self.color_list is None:
-            color_list = get_colors(len(mapp[0][-1])+1)
-            color_list.pop(0) #remove black
+            color_list = get_colors(len(mapp[0][-1]))
         else:
             color_list = self.color_list
+        from matplotlib.colors import to_rgb
+        color_list = [to_rgb(c) for c in color_list]  # also 'C0' style names
 
 
         pts,datas = list(zip(*list(mapp)))
@@ -525,7 +568,6 @@ class MapPlot:
                 r = 1 - sum(float((1-ri)*di) for ri,di in zip(rs,data))
                 g = 1 - sum(float((1-gi)*di) for gi,di in zip(gs,data))
                 b = 1 - sum(float((1-bi)*di) for bi,di in zip(bs,data))
-                eff_res = self.resolution*self.resolution_enhancement
                 rgbs.append([r,g,b])
             elif weighting =='dual':
                 rs,gs,bs = list(zip(*color_list))
@@ -535,26 +577,27 @@ class MapPlot:
                         for gi,di,d2i in zip(gs,data,data2))
                 b = 1 - sum(float((1-bi)*di*d2i)
                         for bi,di,d2i in zip(bs,data,data2))
-                eff_res = 300
                 rgbs.append([r,g,b])
+        if weighting == 'dual':
+            nx = ny = 300
+        else:
+            res = self.resolution
+            nx, ny = res if hasattr(res, '__iter__') else (res, res)
+            nx = int(nx*self.resolution_enhancement)
+            ny = int(ny*self.resolution_enhancement)
         r,g,b = list(zip(*rgbs))
         x,y = list(zip(*pts))
-        xi = np.linspace(min(x),max(x),eff_res)
-        yi = np.linspace(min(y),max(y),eff_res)
-        ri = griddata((x,y),r,(xi[None,:],yi[:,None]),method='cubic')
-        gi = griddata((x,y),g,(xi[None,:],yi[:,None]),method='cubic')
-        bi = griddata((x,y),b,(xi[None,:],yi[:,None]),method='cubic')
-        rgb_array = np.zeros((eff_res,eff_res,3))
-        for i in range(0,eff_res):
-            for j in range(0,eff_res):
-                rgb_array[i,j,0] = ri[i,j]
-                rgb_array[i,j,1] = gi[i,j]
-                rgb_array[i,j,2] = bi[i,j]
+        xi = np.linspace(min(x),max(x),nx)
+        yi = np.linspace(min(y),max(y),ny)
+        rgb_array = np.stack(
+            [griddata((x,y),c,(xi[None,:],yi[:,None]),method='cubic')
+             for c in (r,g,b)], axis=-1)
+        rgb_array = np.clip(rgb_array, 0, 1)
         xminmax,yminmax = self.descriptor_ranges
         xmin,xmax = xminmax
         ymin,ymax = yminmax
         ax.imshow(rgb_array,extent=[xmin,xmax,ymin,ymax],origin='lower')
-        self.plot_descriptor_pts(mapp, i, ax)
+        self.plot_descriptor_pts(mapp, 0, ax)
         if getattr(self,'n_xticks',None):
             ax.xaxis.set_major_locator(MaxNLocator(self.n_xticks))
         if getattr(self,'n_yticks',None):
@@ -603,12 +646,14 @@ class MechanismPlot:
         self.labels = labels
         self.energy_line_args = {'color':'k','lw':2}
         self.barrier_line_args = {'color':'k','lw':2}
-        self.label_args = {'color':'k','size':16,'rotation':45}
+        # labels are centered above each state, in the color of its line
+        self.label_args = {'size':10,'rotation':0}
         self.label_positions= None
         self.initial_energy = 0
         self.initial_stepnumber = 0
         self.energy_mode ='relative' #absolute
         self.energy_line_widths = 0.5
+        self.line_label = None  # legend entry for the next draw()
 
     def draw(self, ax=None,color=None):
         """
@@ -666,7 +711,10 @@ class MechanismPlot:
                 for i,width in enumerate(energy_line_widths)]
         self.energy_lines = energy_lines
         for i,line in enumerate(energy_lines):
-            ax.plot(*line,**energy_line_args[i])
+            line_args = dict(energy_line_args[i])
+            if i == 0 and self.line_label is not None:
+                line_args['label'] = self.line_label
+            ax.plot(*line,**line_args)
 
         #create barrier lines
         barrier_lines = []
@@ -712,10 +760,15 @@ class MechanismPlot:
 
         #add labels
         trans = ax.get_xaxis_transform()
+        line_color = energy_line_args[0].get('color', 'k') if energy_line_args else 'k'
+        if not hasattr(ax, '_catmap_state_labels'):
+            ax._catmap_state_labels = []  # (text, x, y) already on these axes
+        y_span = max(energy_list) - min(energy_list) or 1.
         for i,label in enumerate(self.labels):
             xpos = sum(energy_lines[i][0])/len(energy_lines[i][0])
             label_position = label_positions[i]
-            args = label_args[i]
+            args = dict(label_args[i])
+            args.setdefault('color', line_color)
             save=None
             if label_position in ['top','ymax']:
                 if 'ha' not in args:
@@ -740,18 +793,26 @@ class MechanismPlot:
                 pass
             else:
                 ypos = energy_lines[i][1][0]
-                if 'ha' not in args:# and 'textcoords' not in args:
-                    args['ha'] = 'left'
-                if 'va' not in args:# and 'textcoords' not in args:
-                    args['va'] = 'bottom'
+                if not str(label).strip():
+                    continue
+                # the same state drawn by another line at nearly the same
+                # energy: label it once
+                if any(t == label and abs(x - xpos) < 1e-6 and
+                       abs(y - ypos) < 0.03*y_span
+                       for t, x, y in ax._catmap_state_labels):
+                    continue
+                ax._catmap_state_labels.append((label, xpos, ypos))
+                args.setdefault('ha', 'center')
+                args.setdefault('va', 'bottom')
                 if type(args['va'])==float:
                     ypos += args['va']
-                    save=args['va']
                     del args['va']
-                an1=ax.annotate(label,[xpos,ypos],**args)
+                    args['va'] = 'bottom'
+                if 'xytext' not in args:
+                    args['xytext'] = (0, 3)
+                    args['textcoords'] = 'offset points'
+                an1=ax.annotate(str(label).strip(),[xpos,ypos],**args)
                 an1.draggable()
-            if save is not None:
-                args['va']=save
 
 
 class ScalingPlot:

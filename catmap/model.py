@@ -1318,9 +1318,20 @@ class ReactionModel:
                 if maxval:
                     Zdata = np.array([min(zn,maxval) for zn in Zdata])
                 if log_interpolate == True:
-                    Zdata_log = np.array(
-                            [np.log(abs(float(zn))) for zn in Zdata])
-                    z_sign = np.sign(griddata((xData,yData),Zdata,(xi[None,:],yi[:,None]),method='cubic'))
+                    Zdata = np.array([float(zn) for zn in Zdata])
+                    with np.errstate(divide='ignore'):
+                        Zdata_log = np.log(np.abs(Zdata))
+                    finite = np.isfinite(Zdata_log)
+                    if finite.any():
+                        # exact zeros: use the smallest non-zero magnitude
+                        Zdata_log[~finite] = Zdata_log[finite].min()
+                    else:
+                        Zdata_log[:] = 0.
+                    # Interpolate the sign separately and linearly: a cubic
+                    # interpolation of values spanning many orders of
+                    # magnitude overshoots and flips the sign of small values.
+                    z_sign = np.sign(griddata((xData,yData),np.sign(Zdata),
+                                              (xi[None,:],yi[:,None]),method='linear'))
                     z_num = griddata((xData,yData),Zdata_log,(xi[None,:],yi[:,None]),method='cubic')
                     zi = np.exp(z_num)*z_sign
                 else:
