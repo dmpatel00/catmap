@@ -23,3 +23,43 @@ jobs:
         run: python -m pip install ".[tests]"
       - name: Run tests
         run: python -m pytest tests catmap -p no:cacheprovider
+
+  tutorials:
+    # Runs the tutorials that finish in about a minute or less. Left out
+    # for time: 3-refining_microkinetic_model, including_adsorbate_interactions,
+    # second_order_interactions; ase_database/2_cathub.py needs network access.
+    runs-on: ubuntu-latest
+    env:
+      MPLBACKEND: Agg
+    defaults:
+      run:
+        working-directory: tutorials
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install catmap
+        working-directory: .
+        run: python -m pip install .
+      - name: 1-generating_input_file
+        run: cd 1-generating_input_file && python generate_input.py
+      - name: 2-creating_microkinetic_model
+        run: cd 2-creating_microkinetic_model && python mkm_job.py
+      - name: thermodynamic_descriptors
+        run: cd thermodynamic_descriptors && python mkm_job.py
+      - name: output_variables
+        run: cd output_variables && python mkm_job.py && python mkm_job_output_all.py
+      - name: custom_gasses
+        run: cd custom_gasses && python fit_shomate.py
+      - name: electrochemistry/HER
+        run: cd electrochemistry/HER && python mkm_job.py
+      - name: electrochemistry/ORR_scaling
+        run: cd electrochemistry/ORR_scaling && python make_input.py && python mkm_job.py
+      - name: electrochemistry/ORR_thermo
+        run: cd electrochemistry/ORR_thermo && python make_input.py && python mkm_job.py
+      - name: electrochemistry/electrons
+        run: cd electrochemistry/electrons && python mkm_job.py
+      - name: ase_database
+        run: cd ase_database && python 1_tutorial.py
