@@ -277,3 +277,64 @@ def test_explicit_label_position_is_kept():
                                    textcoords='offset points')
     fig.canvas.draw()
     assert tuple(ann.xyann) == (-20, -20)
+
+
+# ------------------------------------------------------------ scaling plot
+
+from catmap.analyze.scaling import scaling_equation  # noqa: E402
+
+
+@pytest.mark.parametrize('coefficients, expected', [
+    ([0.6667, 0.6667, 1.83], '0.67 E(O*) + 0.67 E(CO*) + 1.83 [eV]'),
+    ([1.0, 0, -0.5], 'E(O*) − 0.5 [eV]'),
+    ([-2.0, 1.0, 0], '−2 E(O*) + E(CO*) [eV]'),  # no dangling '+'
+    ([0, 0, 5.19], '5.19 [eV]'),
+    ([0, 0, 0], '0 [eV]'),
+])
+def test_scaling_equation(coefficients, expected):
+    assert scaling_equation(coefficients, ['O_s', 'CO_s'], _Model()) == expected
+
+
+def _scaling_axes(fig):
+    return [ax for ax in fig.axes if ax.get_title() != 'Scaling error']
+
+
+def test_scaling_plot_labels_and_limits(co_model):
+    sa = analyze.ScalingAnalysis(co_model)
+    fig = sa.plot(save=False)
+    titles = [ax.get_title() for ax in fig.axes]
+    assert 'Scaling error' in titles
+    panels = _scaling_axes(fig)
+    assert not any('$' in t and '_{' not in t for t in titles)
+    for ax in panels:
+        assert ax.get_ylabel().startswith('E(') and ax.get_ylabel().endswith(') [eV]')
+        assert ax.get_xlabel().endswith(' [eV]') and '*' in ax.get_xlabel()
+        # markers are inside the limits, not on them
+        x0, x1 = ax.get_xlim()
+        y0, y1 = ax.get_ylim()
+        for line in ax.lines:
+            if line.get_marker() == 'o':
+                (x,), (y,) = line.get_data()
+                assert x0 < x < x1 and y0 < y < y1
+
+
+def test_scaling_plot_skip_constant(co_model):
+    def make_constant(model):
+        sa = analyze.ScalingAnalysis(model)
+        x_axis = sa.x_axis_function
+        first = sorted(model.descriptor_dict.values())[0]
+
+        def x_axis_with_constant(descriptors, **kwargs):
+            x, lab = x_axis(descriptors, **kwargs)
+            x = dict(x)
+            x['O-CO_s'] = x_axis(first, **kwargs)[0]['O-CO_s']
+            return x, lab
+        sa.x_axis_function = x_axis_with_constant
+        return sa
+
+    sa = make_constant(co_model)
+    n_default = len(_scaling_axes(sa.plot(save=False)))
+    sa = make_constant(co_model)
+    sa.skip_constant = True
+    n_skipped = len(_scaling_axes(sa.plot(save=False)))
+    assert n_skipped == n_default - 1

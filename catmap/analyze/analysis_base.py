@@ -42,7 +42,7 @@ def get_colors(n_colors,version='new'):
             longlist= new_colors*n_colors
             return longlist[0:n_colors]
 
-from .labels import text_length
+from .labels import text_length, species_label
 from .point_labels import label_point
 
 
@@ -820,6 +820,14 @@ class MechanismPlot:
                 an1.draggable()
 
 
+def _padded_range(values, fraction=0.08, minimum=0.05):
+    """[min, max] of values widened by a margin, so that markers at the
+    ends are not cut off by the axes."""
+    lo, hi = float(min(values)), float(max(values))
+    pad = max(fraction*(hi - lo), minimum)
+    return [lo - pad, hi + pad]
+
+
 class ScalingPlot:
     """
     :param descriptor_names: list of descriptor names
@@ -879,6 +887,9 @@ class ScalingPlot:
         self.line_args = {}
         self.include_empty = True
         self.include_error_histogram = True
+        # leave out species whose scaled energy does not depend on the
+        # descriptors (all surfaces would sit at the same x)
+        self.skip_constant = False
 
     def plot(self, ax_list=None, plot_size=4.0, save=None):
         """
@@ -902,6 +913,12 @@ class ScalingPlot:
             ads_names = [n for n in all_ads if
                             (None in self.parameter_dict[n] or
                                 sum(self.parameter_dict[n])>0.0)]
+        if self.skip_constant:
+            desc_vals = [self.descriptor_dict[s] for s in self.surface_names]
+            x_of = [self.x_axis_function(d, **self.x_axis_function_kwargs)[0]
+                    for d in desc_vals]
+            ads_names = [n for n in ads_names
+                         if max(x[n] for x in x_of) - min(x[n] for x in x_of) > 1e-9]
 
         if not self.surface_colors:
             self.surface_colors = get_colors(len(self.surface_names))
@@ -948,14 +965,17 @@ class ScalingPlot:
             diffs = [scaled-actual for scaled,actual
                     in zip(scaled_y_vals,actual_y_vals) if actual != None]
             ax = ax_list[i]
-            m,b = plt.polyfit(scaled_x_vals,scaled_y_vals,1)
-            x_vals = np.array([round(min(scaled_x_vals),1)-0.1,
-                round(max(scaled_x_vals),1)+0.1])
+            if max(scaled_x_vals) - min(scaled_x_vals) > 1e-9:
+                m,b = np.polyfit(scaled_x_vals,scaled_y_vals,1)
+            else:  # no dependence on the descriptors: a flat line
+                m,b = 0., float(np.mean(scaled_y_vals))
+            x_vals = np.array(_padded_range(scaled_x_vals))
             ax.plot(x_vals,m*x_vals+b,**self.scaling_line_args[i])
             err = [yi - (m*xi+b) for xi,yi in zip(scaled_x_vals,actual_y_vals) if yi != None]
             all_err += err
+            ads_label = species_label(ads, self)
             ax.set_xlabel(label)
-            ax.set_ylabel('$E_{'+ads+'}$ [eV]')
+            ax.set_ylabel('E(%s) [eV]' % ads_label)
             num_y_vals = []
 #            for s,c in zip(self.surface_names,self.surface_colors):
 #                print s, c
@@ -969,7 +989,7 @@ class ScalingPlot:
                         label_point(ax, x, y, sf, marker_size=10, **label_args)
                     num_y_vals.append(y)
             if self.show_titles:
-                ax.set_title('$'+ads+'$',size=self.title_size)
+                ax.set_title(ads_label,size=self.title_size)
             all_ys += num_y_vals
             if not num_y_vals: num_y_vals = scaled_y_vals
             dy =  max(num_y_vals) - min(num_y_vals)
@@ -977,22 +997,32 @@ class ScalingPlot:
             if dy > maxyrange:
                 maxyrange = dy
             ax.set_xlim(x_vals)
-            y_range = [round(min(num_y_vals),1)-0.1,
-                    round(max(num_y_vals),1)+0.1]
+            ax.set_ylim(_padded_range(num_y_vals))
 
         self.scaling_error = all_err
 
         if self.same_scale == True:
-            for i,ax in enumerate(ax_list):
-                pad = maxyrange - (ymins[i][1]-ymins[i][0])
-                y_range = [round(ymins[i][0]-pad,1)-0.1,
-                        round(ymins[i][1]+pad,1)+0.1]
-                ax.set_ylim(y_range)
+            # the same y span in every panel, so slopes can be compared
+            for i,ax in enumerate(ax_list[:len(ads_names)]):
+                center = (ymins[i][0] + ymins[i][1])/2.
+                ax.set_ylim(_padded_range([center - maxyrange/2.,
+                                           center + maxyrange/2.]))
         if self.include_error_histogram:
             err_ax = fig.add_subplot(spx,spy,len(ads_names)+1)
             err_ax.hist(all_err,bins=15)
-            err_ax.set_xlabel('$E_{actual} - E_{scaled}$ [eV]')
-            err_ax.set_ylabel('Counts')
+            err_ax.set_xlabel('$E_{DFT} - E_{scaled}$ [eV]')
+            err_ax.set_ylabel('Count')
+            if self.show_titles:
+                err_ax.set_title('Scaling error',
+                                 size=self.title_size)
+            if all_err:
+                abs_err = np.abs(np.array(all_err, dtype=float))
+                err_ax.text(0.97, 0.97,
+                            'MAE %.2g eV\nmax %.2g eV' % (abs_err.mean(), abs_err.max()),
+                            transform=err_ax.transAxes, ha='right', va='top',
+                            fontsize='small',
+                            bbox=dict(facecolor='white', edgecolor='0.7',
+                                      alpha=0.9, boxstyle='round,pad=0.3'))
             ax_list.append(err_ax)
 
         for ax in ax_list:
