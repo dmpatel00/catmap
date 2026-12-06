@@ -68,7 +68,13 @@ class MapperBase(ReactionModelWrapper):
             elif self._output_variables[0] != 'coverage':
                 self._output_variables.remove('coverage')
                 self._output_variables = ['coverage'] + self._output_variables
-            self.output_labels['coverage'] = self.adsorbate_names
+            coverage_labels = list(self.adsorbate_names)
+            if self.use_numbers_solver:
+                # the numbers solver also outputs the free-site coverages,
+                # in site_names order (sorted, without the gas 'site')
+                coverage_labels += ['*_' + s for s in self.site_names
+                                    if s != 'g']
+            self.output_labels['coverage'] = coverage_labels
             self.output_labels['rate'] = self.elementary_rxns
                 # Need coverages for solver vars
 
