@@ -1,13 +1,13 @@
 # Alkaline OER, 4 OH- -> O2 + 2 H2O + 4 e-: electrochemical oxidation steps with
 # hydroxide as a reactant and an electron as a product (SHE scale, pH 14).
 # Equilibrium potential 1.23 - 14*kB*T*ln(10) = 0.397 V vs SHE at 300 K.
-# Adsorbate and transition-state energies are made up.
+# Adsorbate and transition-state energies are made up. H2_g, the reference
+# for the hydrogen electrode, is added to the gases automatically.
 scaler = 'ThermodynamicScaler'
 rxn_expressions = [
     "OH_g + *_s <-> OH-ele_s <-> OH_s + ele_g",
     "OH_s + OH_g <-> OH-OH-ele_s <-> O_s + H2O_g + ele_g",
     "O_s + O_s <-> O2_g + 2*_s",
-    "H2_g -> H2_g",  # reference for the hydrogen electrode
 ]
 surface_names = ['Pt']
 descriptor_names = ['voltage', 'temperature']
@@ -16,7 +16,6 @@ resolution = [3, 1]
 beta = 0.5
 pH = 14
 species_definitions = {}
-species_definitions['H2_g'] = {'pressure': 1.0}
 species_definitions['H2O_g'] = {'pressure': 1.0}
 species_definitions['O2_g'] = {'pressure': 1.0}
 species_definitions['OH_g'] = {'pressure': 1.0}

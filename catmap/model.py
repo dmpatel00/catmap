@@ -440,6 +440,8 @@ class ReactionModel:
                 setattr(self,var,locs[var])
 
 
+        self._add_hydrogen_electrode_references()
+
         if self.parser:
             if self.input_file:
                 if getattr(self,'interaction_fitting_mode',None):
@@ -1586,6 +1588,37 @@ class ReactionModel:
         pair pe_g). Their presence switches on electrochemical corrections
         and they get no thermal corrections of their own."""
         return ['pe_g'] + self.get_generated_echem_species()
+
+    def get_hydrogen_electrode_references(self):
+        """Gases the computational hydrogen electrode needs as references
+        for the proton/hydroxide species in the model: H2_g if either is
+        present, H2O_g if the hydroxide is."""
+        gases = self.gas_names or ()
+        refs = []
+        if self.get_proton_species() in gases or self.get_hydroxide_species() in gases:
+            refs.append('H2_g')
+        if self.get_hydroxide_species() in gases:
+            refs.append('H2O_g')
+        return refs
+
+    def _add_hydrogen_electrode_references(self):
+        """Add reference gases (see get_hydrogen_electrode_references) that
+        no reaction uses to gas_names, so that their energies are read from
+        the input file like those of other gases. They take part in no
+        reaction; their pressure defaults to 1 bar (standard state)."""
+        missing = [g for g in self.get_hydrogen_electrode_references()
+                   if g not in self.gas_names]
+        if not missing:
+            return
+        # same order as parse_elementary_rxns: by site, then name
+        self.gas_names = tuple(sorted(list(self.gas_names) + missing,
+                                      key=lambda sp: (sp.rsplit('_', 1)[-1], sp)))
+        if self.species_definitions is None:
+            self.species_definitions = {}
+        for gas in missing:
+            self.species_definitions.setdefault(gas, {}).setdefault('pressure', 1.)
+            print('Info: added {} to the gases as the reference for the '
+                  'computational hydrogen electrode.'.format(gas))
 
     def _check_echem_species_names(self):
         for attr in ('proton_species', 'hydroxide_species'):

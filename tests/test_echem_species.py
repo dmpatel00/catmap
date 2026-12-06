@@ -156,6 +156,20 @@ def test_oer_equilibrium_potential(tmp_path):
         assert r_low[step] < 0 < r_high[step], step
 
 
+def test_oer_same_results_as_with_dummy_reference_reaction(tmp_path):
+    def with_dummy(text):
+        # gases in reactions need an explicit pressure
+        return (text.replace('    "O_s + O_s <-> O2_g + 2*_s",\n',
+                             '    "O_s + O_s <-> O2_g + 2*_s",\n    "H2_g -> H2_g",\n')
+                + "\nspecies_definitions['H2_g'] = {'pressure': 1.0}\n")
+    auto = run(tmp_path, OER, 'input.mkm')
+    dummy = run(tmp_path, OER, 'input.mkm', with_dummy)
+    assert len(dummy.elementary_rxns) == len(auto.elementary_rxns) + 1
+    a, d = results(auto), results(dummy)
+    for var in ['coverage', 'production_rate', 'free_energy']:
+        assert_same_results({var: a[var]}, {var: d[var]})
+
+
 @pytest.mark.parametrize('beta', [0.5, 0.3])
 def test_oer_anodic_slope(tmp_path, beta):
     """Oxidation barriers shift by -(1 - beta)*U, so with the surface nearly
@@ -169,11 +183,29 @@ def test_oer_anodic_slope(tmp_path, beta):
 
 # ------------------------------------------------------------------ errors
 
-def test_missing_hydrogen_reference(tmp_path):
+def test_reference_gas_added_when_no_reaction_uses_it(tmp_path):
+    """H2_g used to have to appear in some reaction (a dummy "H2_g -> H2_g"
+    if nothing else) before G(proton) could be computed."""
     def no_h2(text):
+        return (text.replace('    "H_s + H_s -> H2_g + 2*_s",\n', '')
+                    .replace("species_definitions['H2_g'] = {'pressure':1.0}\n", ''))
+    m = run(tmp_path, ELECTRONS, 'electrons.mkm', no_h2)
+    assert 'H2_g' in m.gas_names
+    assert not any('H2_g' in str(rxn) for rxn in m.elementary_rxns)
+    assert m.species_definitions['H2_g']['pressure'] == 1.
+    assert m.coverage_map
+
+
+def test_reference_gas_energy_missing_from_input_file(tmp_path):
+    def no_h2_reaction(text):
         return text.replace('    "H_s + H_s -> H2_g + 2*_s",\n', '')
-    with pytest.raises(ValueError, match='H2_g is needed as the reference for H_g'):
-        run(tmp_path, ELECTRONS, 'electrons.mkm', no_h2)
+    work = tmp_path / 'src'
+    work.mkdir()
+    shutil.copy(ELECTRONS / 'electrons.mkm', work)
+    lines = (ELECTRONS / 'input.txt').read_text().splitlines(True)
+    (work / 'input.txt').write_text(''.join(l for l in lines if '\tgas\tH2\t' not in l))
+    with pytest.raises(ValueError, match='No formation energy found for H2_g'):
+        run(tmp_path, work, 'electrons.mkm', no_h2_reaction)
 
 
 @pytest.mark.parametrize('line, match', [
@@ -192,3 +224,9 @@ def test_defaults():
     m.proton_species = 'Hplus_g'
     assert m.get_generated_echem_species() == ['ele_g', 'Hplus_g', 'OH_g']
     assert m.get_echem_fictitious_species() == ['pe_g', 'ele_g', 'Hplus_g', 'OH_g']
+    m.gas_names = ('H2O_g', 'Hplus_g')
+    assert m.get_hydrogen_electrode_references() == ['H2_g']
+    m.gas_names = ('OH_g',)
+    assert m.get_hydrogen_electrode_references() == ['H2_g', 'H2O_g']
+    m.gas_names = ('pe_g', 'H2_g')
+    assert m.get_hydrogen_electrode_references() == []

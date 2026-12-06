@@ -251,10 +251,13 @@ class ThermoCorrections(ReactionModelWrapper):
 
         def free_energy(gas, needed_for):
             if gas not in self._electronic_energy_dict or gas not in self._correction_dict:
+                # ReactionModel.load adds the reference gases to gas_names,
+                # so this only happens for models set up some other way
                 raise ValueError(
                     '{} is needed as the reference for {} (computational '
-                    'hydrogen electrode) but is not a gas in the model. Add it '
-                    'to rxn_expressions.'.format(gas, needed_for))
+                    'hydrogen electrode) but the model has no energy for it. '
+                    'Make sure it is in gas_names and the input file.'.format(
+                        gas, needed_for))
             return self._electronic_energy_dict[gas] + self._correction_dict[gas]
 
         G_H = 0.5*free_energy('H2_g', proton if proton in species else hydroxide)
