@@ -14,6 +14,7 @@ from catmap import ReactionModel
 KB = 8.617332478e-5  # eV/K, as in catmap.model
 ELECTRONS = Path(__file__).parent.parent / 'tutorials' / 'electrochemistry' / 'electrons'
 ALKALINE = Path(__file__).parent / 'config' / 'alkaline_HER'
+OER = Path(__file__).parent / 'config' / 'alkaline_OER'
 
 
 def run(tmp_path, src_dir, mkm, edit=None, outputs=('production_rate', 'free_energy'),
@@ -116,6 +117,54 @@ def test_renamed_hydroxide_species_gives_same_results(tmp_path):
     renamed = run(tmp_path, ALKALINE, 'input.mkm', rename)
     assert renamed.get_hydroxide_species() == 'OHminus_g'
     assert_same_results(results(renamed, {'OHminus_g': 'OH_g'}), results(ref))
+
+
+# ----------------------------------------------- alkaline OER (oxidation)
+# OH- as a reactant and an electron as a product in both electrochemical
+# steps; overall 4 OH- -> O2 + 2 H2O + 4 e-.
+
+KT_LN10 = KB * 300 * math.log(10)
+U_EQ = 4.92 / 4 - 14 * KT_LN10  # vs SHE at pH 14: 0.397 V
+
+
+def by_voltage(m, var):
+    labels = [str(l) for l in m.output_labels[var]]
+    return labels, sorted((float(d[0]), [float(v) for v in vals])
+                          for d, vals in getattr(m, var + '_map'))
+
+
+def test_oer_electrons_and_free_energies(tmp_path):
+    m = run(tmp_path, OER, 'input.mkm')
+    labels, rates = by_voltage(m, 'production_rate')
+    assert len(rates) == 3
+    for U, r in rates:
+        o2, ele = r[labels.index('O2_g')], r[labels.index('ele_g')]
+        assert o2 > 0
+        assert ele == pytest.approx(4 * o2, rel=1e-9)
+    labels, energies = by_voltage(m, 'free_energy')
+    for U, G in energies:
+        assert G[labels.index('OH_g')] == pytest.approx(14 * KT_LN10, abs=1e-12)
+        assert G[labels.index('ele_g')] == pytest.approx(-U, abs=1e-12)
+
+
+def test_oer_equilibrium_potential(tmp_path):
+    """The net rate changes sign at the equilibrium potential."""
+    m = run(tmp_path, OER, 'input.mkm',
+            descriptor_ranges=[[U_EQ - 0.03, U_EQ + 0.03], [300, 300]], resolution=[2, 1])
+    (U_low, r_low), (U_high, r_high) = by_voltage(m, 'rate')[1]
+    for step in range(3):
+        assert r_low[step] < 0 < r_high[step], step
+
+
+@pytest.mark.parametrize('beta', [0.5, 0.3])
+def test_oer_anodic_slope(tmp_path, beta):
+    """Oxidation barriers shift by -(1 - beta)*U, so with the surface nearly
+    saturated with OH the first step's rate grows as exp((1 - beta)*U/kT)."""
+    m = run(tmp_path, OER, 'input.mkm', beta=beta,
+            descriptor_ranges=[[0.9, 1.0], [300, 300]], resolution=[2, 1])
+    (U0, r0), (U1, r1) = by_voltage(m, 'rate')[1]
+    slope = math.log(r1[0] / r0[0]) / (U1 - U0)
+    assert slope == pytest.approx((1 - beta) / (KB * 300), rel=0.02)
 
 
 # ------------------------------------------------------------------ errors
