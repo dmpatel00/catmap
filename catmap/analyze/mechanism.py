@@ -1,4 +1,5 @@
 from .analysis_base import *
+from . import labels as plot_labels
 import numpy as np
 from math import log
 from catmap.functions import convert_formation_energies
@@ -75,7 +76,16 @@ class MechanismAnalysis(MechanismPlot,ReactionModelWrapper,MapPlot):
             else:
                 fig = ax.get_figure()
         if not mechanisms:
-            mechanisms = self.rxn_mechanisms.values()
+            mechanism_names = list(self.rxn_mechanisms.keys())
+            mechanisms = list(self.rxn_mechanisms.values())
+        elif isinstance(mechanisms, dict):
+            mechanism_names = list(mechanisms.keys())
+            mechanisms = list(mechanisms.values())
+        else:
+            mechanisms = list(mechanisms)
+            known = {tuple(v): k for k, v in (self.rxn_mechanisms or {}).items()}
+            mechanism_names = [known.get(tuple(m), 'mechanism %d' % (n + 1))
+                               for n, m in enumerate(mechanisms)]
         if not plot_variants and self.descriptor_dict:
             plot_variants = self.surface_names
         elif not plot_variants and 'voltage' in self.descriptor_names:
@@ -86,8 +96,10 @@ class MechanismAnalysis(MechanismPlot,ReactionModelWrapper,MapPlot):
             self.plot_variant_colors = get_colors(max(len(plot_variants),len(mechanisms)))
         gas_energies={}
         self.kwarg_list = []
-        for key in self.rxn_mechanisms.keys():
+        for key in mechanism_names:
             self.kwarg_list.append(self.kwarg_dict.get(key,{}))
+        line_styles = ['-', '--', ':', '-.']
+        n_lines = 0
         for n,mech in enumerate(mechanisms):
             #use mat
             for i, variant in enumerate(plot_variants):
@@ -188,6 +200,10 @@ class MechanismAnalysis(MechanismPlot,ReactionModelWrapper,MapPlot):
                         self.energy_line_args['color'] = \
                                 self.barrier_line_args['color'] = \
                                 self.plot_variant_colors[i]
+                        if len(mechanisms) > 1:  # tell mechanisms apart
+                            self.energy_line_args['ls'] = \
+                                self.barrier_line_args['ls'] = \
+                                line_styles[n % len(line_styles)]
                     else:
                         try:
                             self.energy_line_args['color'] = \
@@ -270,12 +286,12 @@ class MechanismAnalysis(MechanismPlot,ReactionModelWrapper,MapPlot):
                             rxn = rxn*-1
                         else:
                             reverse = False
-                    self.data_dict[list(self.rxn_mechanisms.keys())[n]] = [self.energies[1:],
+                    self.data_dict[mechanism_names[n]] = [self.energies[1:],
                             self.barriers]
                     if method!=0:
                         if variant not in self.data_print_dict:
-                            self.data_print_dict[variant]={list(self.rxn_mechanisms.keys())[n]:None}
-                        self.data_print_dict[variant][list(self.rxn_mechanisms.keys())[n]]=\
+                            self.data_print_dict[variant]={mechanism_names[n]:None}
+                        self.data_print_dict[variant][mechanism_names[n]]=\
                                 [self.rxn_species,self.energies[1:],self.barriers]
                     kwargs = self.kwarg_list[n]
                     for key in kwargs:
@@ -283,7 +299,11 @@ class MechanismAnalysis(MechanismPlot,ReactionModelWrapper,MapPlot):
                     
                     self.initial_energy += self.line_offset
                     if method!=1:
+                        self.line_label = self._line_label(
+                            mechanism_names[n], variant, len(mechanisms),
+                            len(plot_variants))
                         self.draw(ax)
+                        n_lines += 1
         if method!=0:
             add=''
             if self.pressure_correction:
@@ -334,6 +354,14 @@ class MechanismAnalysis(MechanismPlot,ReactionModelWrapper,MapPlot):
                 ax.set_ylabel(r'$\Delta E$ [eV]')
             if self.energy_type == 'interacting_energy':
                 ax.set_ylabel(r'$\Delta G_{interacting}$ [eV]')
+            if not any(p in ('bot', 'bottom', 'ymin')
+                       for p in np.atleast_1d(self.label_positions)
+                       if isinstance(p, str)):
+                ax.set_xticks([])  # the state index means nothing
+                ax.set_xlabel('Reaction coordinate')
+            ax.margins(y=0.12)  # room for the state labels
+            if n_lines > 1 and self.legend is not False:
+                ax.legend(frameon=False, fontsize='small')
             fig.subplots_adjust(**self.subplots_adjust_kwargs)
             MapPlot.save(self,fig,
                     save=save,default_name=self.model_name+'_pathway.pdf')
@@ -364,26 +392,25 @@ class MechanismAnalysis(MechanismPlot,ReactionModelWrapper,MapPlot):
 
     def label_maker(self,species):
         """
-        .. todo:: __doc__
+        Label for the state after a step: its species without free sites,
+        e.g. ['CO2_g', 's', 's'] -> ' CO$_{2}$(g)', ['O_s', 'O_s'] -> ' 2O*'.
         """
-        species = [s for s in species if self.species_definitions[s].get('type',None) not in 'site']
-        new_species = []
-        for sp in species:
-            name,site = sp.split('_')
-            for kj in range(0,9):
-                name = name.replace(str(kj), '$_{'+str(kj)+'}$')
-            if site == 'g':
-                new_species.append(name+'(g)')
-            else:
-                new_species.append(name+'*')
-        species_set = list(set(new_species))
-        if species_set != new_species:
-            species = [str(new_species.count(sp))+sp for sp in species_set]
-        else:
-            species = new_species
+        species = [s for s in species
+                   if self.species_definitions.get(s, {}).get('type', None) != 'site'
+                   and s not in (self.site_names or [])
+                   and not str(s).startswith('*_')]
+        return ' ' + plot_labels.state_label(species, self._rxm)
 
-        L = '+'.join(species)
-        return ' '+L
+    @staticmethod
+    def _line_label(mechanism, variant, n_mechanisms, n_variants):
+        """Legend entry for one line of the diagram."""
+        if isinstance(variant, (float, np.floating)):
+            variant = 'U = %.2f V' % variant
+        if n_variants > 1 and n_mechanisms > 1:
+            return '%s (%s)' % (mechanism, variant)
+        if n_variants > 1:
+            return str(variant)
+        return str(mechanism)
 
     def create_graph(self, mechanism=None, filename=None,
                      exclude_sites = True, exclude_ts = False):

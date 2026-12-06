@@ -1,5 +1,6 @@
 from .analysis_base import *
 from string import Template
+from . import labels as plot_labels
 
 
 class VectorMap(MapPlot, ReactionModelWrapper):
@@ -20,6 +21,7 @@ class VectorMap(MapPlot, ReactionModelWrapper):
         self.threshold = 0 #count anything less than this as 0
         self.labels = None
         self.plot_precision = 5 #round to this precision when testing for uniqueness
+        self.pretty_labels = True #readable titles, e.g. CO$_2$(g), O* + CO* -> CO$_2$(g)
 
     def get_pts_cols(self):
         """
@@ -93,9 +95,11 @@ class VectorMap(MapPlot, ReactionModelWrapper):
         .. todo:: __doc__
         """
         labels = self.output_labels[self.plot_variable]
-        if self.label_template:
+        if getattr(self, 'label_template', None):
             template = Template(self.label_template)
-            label_strs = [template.substitute({'i':li}) for li in labels]
+            labels = [template.substitute({'i':li}) for li in labels]
+        elif self.pretty_labels:
+            labels = [plot_labels.label(li, self._rxm) for li in labels]
         else:
             labels = [str(li) for li in labels]
         return labels
@@ -108,7 +112,9 @@ class VectorMap(MapPlot, ReactionModelWrapper):
         include_indices = self.get_included_indices(pts,cols)
         datas = list(zip(*cols))
         mapp = list(zip(pts,datas))
-        if not self.labels:
+        if self.labels:
+            self.map_plot_labels = list(self.labels)
+        else:
             self.map_plot_labels = self.get_labels()
         if not self.descriptor_labels:
             self.descriptor_labels = self.descriptor_names
@@ -119,7 +125,7 @@ class VectorMap(MapPlot, ReactionModelWrapper):
                 ax = ax_list[0]
             else:
                 ax = None
-            fig = self.plot_weighted(mapp,ax=ax,indices=idxs)
+            fig = self.plot_weighted(mapp,ax=ax,indices=include_indices)
         for ax in plt.gcf().axes:
             ax.set_aspect('auto')
 
