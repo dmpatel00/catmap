@@ -108,10 +108,37 @@ def test_log_colorbar_ticks_less_than_a_decade():
 
 # ------------------------------------------------------ VectorMap options
 
+def _legend(fig):
+    legend = fig.axes[0].get_legend()
+    assert legend is not None
+    return {t.get_text(): tuple(h.get_facecolor()[:3])
+            for t, h in zip(legend.get_texts(), legend.legend_handles)}
+
+
 def test_single_plot_mode(co_model):
-    """plot_mode='single' referred to an undefined variable."""
+    """plot_mode='single' referred to an undefined variable; it now has a
+    legend with the color of each species."""
     vm = vector_map(co_model, 'coverage', plot_mode='single')
-    vm.plot(save=False)
+    colors = _legend(vm.plot(save=False))
+    shown = [labels.label(l, co_model)
+             for l in co_model.output_labels['coverage']]
+    assert set(colors) <= set(shown) and len(colors) >= 2
+    assert len(set(colors.values())) == len(colors)
+
+
+def test_single_plot_mode_colors_stay_with_species(co_model):
+    all_colors = _legend(vector_map(co_model, 'coverage',
+                                    plot_mode='single').plot(save=False))
+    one = sorted(all_colors)[-1]
+    raw = [l for l in co_model.output_labels['coverage']
+           if labels.label(l, co_model) == one]
+    vm = vector_map(co_model, 'coverage', plot_mode='single', include_labels=raw)
+    assert _legend(vm.plot(save=False)) == {one: all_colors[one]}
+
+
+def test_single_plot_mode_without_legend(co_model):
+    vm = vector_map(co_model, 'coverage', plot_mode='single', legend=False)
+    assert vm.plot(save=False).axes[0].get_legend() is None
 
 
 def test_colorbar_label(co_model):

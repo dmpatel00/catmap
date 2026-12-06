@@ -162,7 +162,10 @@ class MapPlot:
                         axis_label_decimals=2,
                         log_scale=False,
                         descriptor_labels=['X_descriptor', 'Y_descriptor'],
-                        default_descriptor_pt_args={'marker': 'o'},
+                        # white edge: visible on any map color
+                        default_descriptor_pt_args={'marker': 'o',
+                                                    'markeredgecolor': 'white',
+                                                    'markeredgewidth': 0.8},
                         default_descriptor_label_args={},
                         descriptor_pt_args={},
                         descriptor_label_args={},
@@ -545,17 +548,22 @@ class MapPlot:
         else:
             fig = ax.get_figure()
 
+        n_all = len(mapp[0][-1])
         if self.color_list is None:
-            color_list = get_colors(len(mapp[0][-1]))
+            color_list = get_colors(n_all)
         else:
             color_list = self.color_list
         from matplotlib.colors import to_rgb
         color_list = [to_rgb(c) for c in color_list]  # also 'C0' style names
 
-
         pts,datas = list(zip(*list(mapp)))
         if indices is None:
             indices = list(range(0,len(datas[0])))
+        shown = sorted(set(indices))
+        if len(color_list) == n_all:
+            # one color per output column: a species keeps its color
+            # whichever others are shown
+            color_list = [color_list[i] for i in shown]
         rgbs = []
         datas = list(zip(*datas))
         datas = [d for id,d in enumerate(datas) if id in indices]
@@ -603,6 +611,8 @@ class MapPlot:
         ymin,ymax = yminmax
         ax.imshow(rgb_array,extent=[xmin,xmax,ymin,ymax],origin='lower')
         self.plot_descriptor_pts(mapp, 0, ax)
+        if self.legend is not False:
+            self._weighted_legend(ax, shown, color_list)
         if getattr(self,'n_xticks',None):
             ax.xaxis.set_major_locator(MaxNLocator(self.n_xticks))
         if getattr(self,'n_yticks',None):
@@ -613,6 +623,18 @@ class MapPlot:
             ax.set_aspect(self.aspect)
             ax.apply_aspect()
         return fig
+
+    def _weighted_legend(self, ax, shown, color_list):
+        """Legend for plot_weighted: the color of each species at full
+        weight (white means none of them)."""
+        from matplotlib.patches import Patch
+        names = self.map_plot_labels or []
+        handles = []
+        for idx, color in zip(shown, color_list):
+            name = names[idx] if idx < len(names) else str(idx)
+            handles.append(Patch(facecolor=color, edgecolor='0.5', label=name))
+        ax.legend(handles=handles, loc='upper left', bbox_to_anchor=(1.02, 1),
+                  borderaxespad=0, frameon=False)
 
     def save(self, fig, save=True, default_name='map_plot.pdf'):
         """
