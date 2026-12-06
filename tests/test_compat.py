@@ -107,3 +107,45 @@ def test_harmonic_adsorbate_with_frequencyless_transition_states(tmp_path, monke
     assert frequencyless  # the case this test is about
     for s in m.adsorbate_names + m.transition_state_names:
         assert np.isfinite(float(corrections[s]))
+
+
+def test_select_gas_vibrations():
+    """catmap picks gas vibrations itself so results do not depend on the
+    ase version (older ase kept the last N, newer keeps the highest N and
+    rejects short lists)."""
+    from catmap.thermodynamics.enthalpy_entropy import select_gas_vibrations
+    # CO: linear, 2 atoms -> 1 vibration; keep the highest
+    assert select_gas_vibrations([0.269, 0.01], 'linear', 2) == [0.269]
+    # H2O: nonlinear, 3 atoms -> 3 vibrations; extra low modes dropped
+    assert sorted(select_gas_vibrations([0.2, 0.001, 0.45, 0.002, 0.46], 'nonlinear', 3)) \
+        == [0.2, 0.45, 0.46]
+    # too few: keep all of them
+    assert select_gas_vibrations([0.1, 0.2], 'nonlinear', 9) == [0.1, 0.2]
+    assert select_gas_vibrations([], 'monatomic', 1) == []
+
+
+def test_ideal_gas_thermo_short_and_long_lists():
+    from ase.build import molecule
+    from catmap.thermodynamics.enthalpy_entropy import ideal_gas_thermo
+    # ethanol needs 21 vibrations; catmap's built-in data has 19
+    etoh = molecule('CH3CH2OH')
+    short = [0.01 * i for i in range(1, 20)]
+    H = ideal_gas_thermo(short, 'nonlinear', etoh, symmetrynumber=1,
+                         spin=0).get_enthalpy(500., verbose=False)
+    assert np.isfinite(H)
+    # an oversized, unsorted list gives the same result as the highest modes
+    co = molecule('CO')
+    kw = dict(symmetrynumber=1, spin=0)
+    H_long = ideal_gas_thermo([0.269, 0.01], 'linear', co, **kw).get_enthalpy(500., verbose=False)
+    H_exact = ideal_gas_thermo([0.269], 'linear', co, **kw).get_enthalpy(500., verbose=False)
+    assert H_long == pytest.approx(H_exact)
+
+
+def test_fetch_all_output_variables_only_strings():
+    """`if True in [...]` in solver_base leaked True into the list, which
+    broke sorting output_variables = ['all']."""
+    from catmap.functions import fetch_all_output_variables
+    variables = fetch_all_output_variables()
+    assert variables and all(isinstance(v, str) for v in variables)
+    assert 'production_rate' in variables
+    sorted(set(variables))
