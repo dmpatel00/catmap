@@ -156,9 +156,10 @@ ORR_THERMO = Path(__file__).parent.parent / 'tutorials' / 'electrochemistry' / '
 
 
 def test_species_and_site_order_independent_of_hash_seed(tmp_path):
-    """site_names came from an unsorted set, so its order (used for indexing
-    in the solvers) changed with PYTHONHASHSEED and the ORR tutorial solved
-    or failed depending on the run."""
+    """site_names and the element order of species compositions (which sets
+    the order of atomic_reservoir_list, i.e. the initial guesses) came from
+    unsorted sets, so they changed with PYTHONHASHSEED and the ORR tutorial
+    solved or failed depending on the run."""
     import subprocess
     import sys
     for f in ['ORR.mkm', 'make_input.py']:
@@ -172,7 +173,8 @@ def test_species_and_site_order_independent_of_hash_seed(tmp_path):
                    capture_output=True, env=base_env)
     code = ("from catmap import ReactionModel; m = ReactionModel(setup_file='ORR.mkm'); "
             "print(repr((tuple(m.site_names), tuple(m.adsorbate_names), "
-            "tuple(m.transition_state_names), tuple(m.gas_names))))")
+            "tuple(m.transition_state_names), tuple(m.gas_names), "
+            "[list(d.items()) for d in m.atomic_reservoir_list])))")
     outputs = set()
     for seed in ['0', '1', '6', '42']:
         env = dict(base_env, PYTHONHASHSEED=seed)
@@ -182,3 +184,9 @@ def test_species_and_site_order_independent_of_hash_seed(tmp_path):
     assert len(outputs) == 1
     sites = eval(outputs.pop())[0]
     assert list(sites) == sorted(sites)
+
+
+def test_get_composition_order():
+    from catmap.functions import get_composition
+    assert list(get_composition('OOH')) == ['H', 'O']
+    assert get_composition('CH3CH2OH') == {'C': 2, 'H': 6, 'O': 1}

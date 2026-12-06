@@ -23,7 +23,9 @@ def get_composition(species_string):
     species_string = species_string.replace('ele','')
     try:
         symbs = string2symbols(species_string)
-        for a in set(symbs):
+        # sorted: the key order decides the order of atomic_reservoir_list
+        # (initial guesses), which must not depend on string-hash randomization
+        for a in sorted(set(symbs)):
             composition[a] = symbs.count(a)
     except ValueError:
         composition = None
