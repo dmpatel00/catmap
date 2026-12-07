@@ -183,7 +183,7 @@ class TableParser(ParserBase):
         parabolic dependence of adsorbate free energy on surface charge density
         """
         self.__dict__.update(kwargs)
-        self._parse_polynomial_params('sigma_params', default=[0.0,0.0,0.0])
+        self._parse_column_params('sigma_params', default=[0.0,0.0,0.0])
 
     def parse_gc_params(self,**kwargs):
         """
@@ -195,20 +195,30 @@ class TableParser(ParserBase):
         beyond the computational hydrogen electrode.
         """
         self.__dict__.update(kwargs)
-        self._parse_polynomial_params('gc_params', default=None)
+        self._parse_column_params('gc_params', default=None)
+        # optional per-species reference potential (V vs SHE) of gc_params
+        # and the formation energy; empty entries fall back to the model's
+        # gc_reference_potential
+        if 'gc_reference_potential' in self._headers:
+            self._parse_column_params('gc_reference_potential',
+                                          default=None, scalar=True)
 
-    def _parse_polynomial_params(self, header, default=None):
-        """Read a column of polynomial coefficients (written as
-        [c_n, ..., c_1, c_0]) into species_definitions[species][header], as a
+    def _parse_column_params(self, header, default=None, scalar=False):
+        """Read a column of per-species parameters, by default polynomial
+        coefficients written as [c_n, ..., c_1, c_0], into
+        species_definitions[species][header], as a
         list with one entry per surface for adsorbates and transition states
         and as a single list for gases. Empty entries ('[]', or a row without
         the column) become `default`. Species with no row in the input file
         get no entry; a gas with no row raises a ValueError only when a
-        default is given (i.e. the parameter is required)."""
+        default is given (i.e. the parameter is required). With scalar=True
+        the column holds single numbers instead of lists."""
         def to_params(value):
             value = (value or '').strip()
             if value in ('', '[]', 'None'):
                 return default
+            if scalar:
+                return float(value)
             return [float(v) for v in value.strip('[').strip(']').split(',')]
 
         all_ads = [k for k in self.species_definitions.keys()

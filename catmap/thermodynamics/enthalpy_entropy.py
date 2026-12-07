@@ -1372,6 +1372,20 @@ class ThermoCorrections(ReactionModelWrapper):
             return None
         return np.poly1d([float(c) for c in params])
 
+    def _gc_reference_potential(self, species):
+        """Reference potential (V vs SHE) of the gc_params and formation
+        energy of a species: species_definitions[species]
+        ['gc_reference_potential'] if set (a number, or one entry per surface
+        as the table parser stores it; None or an empty entry falls back),
+        otherwise the model's gc_reference_potential."""
+        U0 = self.species_definitions.get(species, {}).get(
+                'gc_reference_potential', None)
+        if isinstance(U0, (list, tuple)):
+            U0 = U0[0] if U0 else None
+        if U0 is None:
+            return float(self.gc_reference_potential)
+        return float(U0)
+
     def grand_canonical(self):
         """
         Potential-dependent free energies from grand-canonical (fixed
@@ -1391,7 +1405,10 @@ class ThermoCorrections(ReactionModelWrapper):
         constant term c_0 is ignored. U_SHE is the voltage on the SHE scale
         (converted from RHE with kB*T*ln(10)*pH when
         potential_reference_scale = 'RHE'), since GC-DFT potentials are
-        absolute potentials. gc_reference_potential defaults to 0 V vs SHE.
+        absolute potentials. gc_reference_potential defaults to 0 V vs SHE;
+        species_definitions[species]['gc_reference_potential'] (or a
+        gc_reference_potential column in the input file) overrides it for one
+        species, whose formation energy is then the value at that potential.
 
         The whole electrons transferred in the reaction network (pe_g, ele_g
         and the proton/hydroxide species) are still handled by the
@@ -1414,7 +1431,6 @@ class ThermoCorrections(ReactionModelWrapper):
             U_SHE = voltage - self.pH_shift()*self.pH
         else:
             U_SHE = voltage
-        dU = U_SHE - self.gc_reference_potential
 
         echem_TS = [TS for TS in self.transition_state_names if
             'pe' in TS.split('_')[0] or 'ele' in TS.split('_')[0]]
@@ -1422,6 +1438,7 @@ class ThermoCorrections(ReactionModelWrapper):
             p = self._species_polynomial(ads, 'gc_params')
             if p is None:
                 continue
+            dU = U_SHE - self._gc_reference_potential(ads)
             correction = float(p(dU) - p(0))
             if ads in echem_TS:
                 # replace the beta*(U - U_ref) dependence of
