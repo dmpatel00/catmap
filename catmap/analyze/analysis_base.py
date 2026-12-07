@@ -733,6 +733,19 @@ class MapPlot:
         if save:
             fig.savefig(save)
 
+DIAGRAM_LINE_SCALE = 4/3.
+
+
+def _with_diagram_width(line_args):
+    """Copy of line_args with a line width: the given one, or 4/3 of the
+    current style's lines.linewidth (diagram levels are drawn bolder than
+    data curves)."""
+    args = dict(line_args)
+    if 'lw' not in args and 'linewidth' not in args:
+        args['linewidth'] = DIAGRAM_LINE_SCALE*plt.rcParams['lines.linewidth']
+    return args
+
+
 class MechanismPlot:
     """
     Class for generating potential energy diagrams
@@ -750,8 +763,10 @@ class MechanismPlot:
         self.energies = energies
         self.barriers = barriers
         self.labels = labels
-        self.energy_line_args = {'color':'k','lw':2}
-        self.barrier_line_args = {'color':'k','lw':2}
+        # line widths default to 4/3 of the style's lines.linewidth (2 with
+        # the default style); give 'lw' here to fix them
+        self.energy_line_args = {'color':'k'}
+        self.barrier_line_args = {'color':'k'}
         # labels are centered above each state, in the color of its line
         self.label_args = {'rotation':0}
         self.label_positions= None
@@ -817,7 +832,7 @@ class MechanismPlot:
                 for i,width in enumerate(energy_line_widths)]
         self.energy_lines = energy_lines
         for i,line in enumerate(energy_lines):
-            line_args = dict(energy_line_args[i])
+            line_args = _with_diagram_width(energy_line_args[i])
             if i == 0 and self.line_label is not None:
                 line_args['label'] = self.line_label
             ax.plot(*line,**line_args)
@@ -862,7 +877,7 @@ class MechanismPlot:
         self.barrier_lines = barrier_lines
         #plot barrier lines
         for i,line in enumerate(barrier_lines):
-            ax.plot(*line,**barrier_line_args[i])
+            ax.plot(*line,**_with_diagram_width(barrier_line_args[i]))
 
         #add labels
         trans = ax.get_xaxis_transform()

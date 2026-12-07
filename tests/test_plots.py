@@ -592,3 +592,27 @@ def test_surface_colors_match_between_map_and_scaling_plot(co_model):
     for s in common:
         assert map_colors[s] == scaling_colors[s], s
     assert set(map_colors.values()) <= {c.lower() for c in PALETTE}
+
+
+def _diagram_widths(model, **attrs):
+    ma = analyze.MechanismAnalysis(model)
+    ma.pressure_correction = False
+    for k, v in attrs.items():
+        setattr(ma, k, v)
+    ax = ma.plot(plot_variants=['Pt'], save=False).axes[0]
+    return {round(line.get_linewidth(), 6) for line in ax.lines}
+
+
+def test_free_energy_diagram_lines_follow_style(co_model):
+    widths = {s: _diagram_widths(co_model, plot_style=s)
+              for s in ['paper', 'default', 'talk']}
+    assert all(len(w) == 1 for w in widths.values())  # levels and barriers
+    assert widths['default'] == {2.0}  # unchanged default look
+    assert max(widths['paper']) < 2.0 < min(widths['talk'])
+
+
+def test_free_energy_diagram_explicit_line_width_kept(co_model):
+    widths = _diagram_widths(co_model, plot_style='talk',
+                             energy_line_args={'color': 'k', 'lw': 0.5},
+                             barrier_line_args={'color': 'k', 'lw': 0.5})
+    assert widths == {0.5}
