@@ -44,6 +44,8 @@ def get_colors(n_colors,version='new'):
 
 from .labels import text_length, species_label
 from .point_labels import label_point
+from .style import (styled, font_points, light_grid, open_frame,
+                    fill_contour_gaps)
 
 
 def grid_shape(n_panels, n_columns=None):
@@ -413,6 +415,7 @@ class MapPlot:
             plot_in = [np.linspace(*x_range+[eff_res[0]]),
                     np.linspace(*y_range+[eff_res[1]]),z,levels]
             plot = getattr(ax,self.plot_function)(*plot_in,**plot_args)
+            fill_contour_gaps(plot)
 
         pos = ax.get_position()
         if self.aspect:
@@ -426,6 +429,10 @@ class MapPlot:
             y_label = self._value_label(log=False)  # a log axis, not log units
             if y_label:
                 ax.set_ylabel(y_label)
+            if self.plot_style is not None:
+                light_grid(ax)
+            if self.open_frame:
+                open_frame(ax)
         elif dim == 2:
             if self.colorbar:
                 if log_scale:
@@ -443,6 +450,8 @@ class MapPlot:
                 cbar = fig.colorbar(mappable=plot,ticks=cbar_nums,
                         cax=cax,extend=plot_args['extend'])
                 cbar.ax.set_yticklabels(cbar_labels)
+                if getattr(cbar, 'solids', None) is not None:
+                    cbar.solids.set_edgecolor('face')
                 cbar_label = self._value_label(log_scale)
                 if cbar_label:
                     cbar_kwargs = (self.colorbar_label_kwargs or
@@ -459,7 +468,8 @@ class MapPlot:
                 # shrink long titles to fit the axes width (~0.55 em per
                 # character, axes ~80% of the figure cell)
                 n_pts = 0.8*self.plot_size*72
-                font_size = min(n_pts/(0.55*max(text_length(title), 1)), 14)
+                font_size = min(n_pts/(0.55*max(text_length(title), 1)),
+                                font_points('axes.titlesize'))
                 font_size = max(font_size, 7)
             else:
                 font_size = title_size
@@ -706,7 +716,7 @@ class MechanismPlot:
         self.energy_line_args = {'color':'k','lw':2}
         self.barrier_line_args = {'color':'k','lw':2}
         # labels are centered above each state, in the color of its line
-        self.label_args = {'size':10,'rotation':0}
+        self.label_args = {'rotation':0}
         self.label_positions= None
         self.initial_energy = 0
         self.initial_stepnumber = 0
@@ -926,9 +936,12 @@ class ScalingPlot:
         self.x_axis_function = x_axis_function
 
         self.x_axis_function_kwargs = x_axis_function_kwargs
-        self.axis_label_size = 16
-        self.surface_label_size = 16
-        self.title_size = 18
+        # font sizes; None follows plot_style
+        self.axis_label_size = None
+        self.surface_label_size = None
+        self.title_size = None
+        self.plot_style = 'default'  # see catmap.analyze.style
+        self.open_frame = False  # hide the top and right axes lines
         self.same_scale = True
         self.show_titles = True
         self.show_surface_labels = True
@@ -946,6 +959,7 @@ class ScalingPlot:
         self.skip_constant = False
         self.n_columns = None  # panels per row (None: chosen automatically)
 
+    @styled
     def plot(self, ax_list=None, plot_size=4.0, save=None):
         """
         :param ax_list: list of axes objects
@@ -1027,19 +1041,28 @@ class ScalingPlot:
             err = [yi - (m*xi+b) for xi,yi in zip(scaled_x_vals,actual_y_vals) if yi != None]
             all_err += err
             ads_label = species_label(ads, self)
-            ax.set_xlabel(label)
-            ax.set_ylabel('E(%s) [eV]' % ads_label)
+            ax.set_xlabel(label, fontsize=self.axis_label_size)
+            ax.set_ylabel('E(%s) [eV]' % ads_label, fontsize=self.axis_label_size)
+            if self.plot_style is not None:
+                light_grid(ax)
+            if self.open_frame:
+                open_frame(ax)
             num_y_vals = []
 #            for s,c in zip(self.surface_names,self.surface_colors):
 #                print s, c
             for sf,col,x,y in zip(self.surface_names,
                     self.surface_colors,scaled_x_vals,actual_y_vals):
                 if y and y != None:
-                    ax.plot(x,y,'o',color=col,markersize=10,mec=None)
+                    marker_size = plt.rcParams['lines.markersize']
+                    ax.plot(x,y,'o',color=col,markersize=marker_size,
+                            mec='white',mew=0.8)
                     if self.show_surface_labels:
                         label_args = dict(self.label_args)
                         label_args.setdefault('color', col)
-                        label_point(ax, x, y, sf, marker_size=10, **label_args)
+                        if self.surface_label_size:
+                            label_args.setdefault('size', self.surface_label_size)
+                        label_point(ax, x, y, sf, marker_size=marker_size,
+                                    **label_args)
                     num_y_vals.append(y)
             if self.show_titles:
                 ax.set_title(ads_label,size=self.title_size)
@@ -1063,8 +1086,11 @@ class ScalingPlot:
         if self.include_error_histogram:
             err_ax = fig.add_subplot(spx,spy,len(ads_names)+1)
             err_ax.hist(all_err,bins=15)
-            err_ax.set_xlabel('$E_{DFT} - E_{scaled}$ [eV]')
-            err_ax.set_ylabel('Count')
+            err_ax.set_xlabel('$E_{DFT} - E_{scaled}$ [eV]',
+                              fontsize=self.axis_label_size)
+            err_ax.set_ylabel('Count', fontsize=self.axis_label_size)
+            if self.open_frame:
+                open_frame(err_ax)
             if self.show_titles:
                 err_ax.set_title('Scaling error',
                                  size=self.title_size)

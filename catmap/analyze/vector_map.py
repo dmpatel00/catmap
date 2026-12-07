@@ -1,6 +1,7 @@
 from .analysis_base import *
 from string import Template
 from . import labels as plot_labels
+from .style import styled
 
 
 class VectorMap(MapPlot, ReactionModelWrapper):
@@ -22,6 +23,8 @@ class VectorMap(MapPlot, ReactionModelWrapper):
         self.labels = None
         self.plot_precision = 5 #round to this precision when testing for uniqueness
         self.pretty_labels = True #readable titles, e.g. CO$_2$(g), O* + CO* -> CO$_2$(g)
+        self.plot_style = 'default' #see catmap.analyze.style; None: matplotlib's settings
+        self.open_frame = False #hide the top and right axes lines of 1-d plots
 
     def get_pts_cols(self):
         """
@@ -109,6 +112,7 @@ class VectorMap(MapPlot, ReactionModelWrapper):
             labels = [str(li) for li in labels]
         return labels
 
+    @styled
     def plot(self,ax=None,ax_list=None,save=True):
         """
         .. todo:: __doc__

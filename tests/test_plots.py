@@ -442,3 +442,76 @@ def test_n_columns(co_model):
     axes = map_axes(fig)
     assert len(axes) > 1
     assert len({round(a.get_position().x0, 3) for a in axes}) == 1
+
+
+# ------------------------------------------------------------------ style
+
+import matplotlib as mpl  # noqa: E402
+from catmap.analyze import style  # noqa: E402
+
+
+def test_style_settings():
+    assert style.rc_settings(None) is None
+    default = style.rc_settings('default')
+    assert default['mathtext.default'] == 'regular'
+    assert default['pdf.fonttype'] == 42
+    assert style.rc_settings('paper')['font.size'] < default['font.size'] \
+        < style.rc_settings('talk')['font.size']
+    assert style.rc_settings({'font.size': 20})['font.size'] == 20
+    with pytest.raises(ValueError, match='Unknown plot_style'):
+        style.rc_settings('fancy')
+
+
+def test_style_does_not_leak(co_model):
+    before = dict(mpl.rcParams)
+    vector_map(co_model, 'coverage').plot(save=False)
+    assert dict(mpl.rcParams) == before
+
+
+def _tick_size(fig):
+    return fig.axes[0].get_xticklabels()[0].get_fontsize()
+
+
+def test_style_presets_change_sizes(co_model):
+    sizes = {s: _tick_size(vector_map(co_model, 'coverage', plot_style=s)
+                           .plot(save=False))
+             for s in ['paper', 'default', 'talk']}
+    assert sizes['paper'] < sizes['default'] < sizes['talk']
+
+
+def test_style_none_uses_matplotlib_settings(co_model):
+    fig = vector_map(co_model, 'coverage', plot_style=None).plot(save=False)
+    assert _tick_size(fig) == mpl.font_manager.FontProperties(
+        size=mpl.rcParams['xtick.labelsize']).get_size_in_points()
+
+
+def test_no_gaps_between_contour_bands(co_model):
+    fig = vector_map(co_model, 'coverage').plot(save=False)
+    contour = fig.axes[0].collections[0]
+    assert np.array_equal(contour.get_edgecolor(), contour.get_facecolor())
+
+
+def test_saved_pdf_has_editable_fonts(co_model, tmp_path):
+    out = tmp_path / 'coverage.pdf'
+    vector_map(co_model, 'coverage').plot(save=str(out))
+    data = out.read_bytes()
+    assert b'/Type3' not in data and b'/FontFile' in data
+
+
+def test_scaling_plot_grid_and_open_frame(co_model):
+    sa = analyze.ScalingAnalysis(co_model)
+    sa.open_frame = True
+    fig = sa.plot(save=False)
+    ax = fig.axes[0]
+    assert any(l.get_visible() for l in ax.get_xgridlines())
+    assert not ax.spines['top'].get_visible()
+    assert not ax.spines['right'].get_visible()
+
+
+def test_free_energy_diagram_open_frame(co_model):
+    ma = analyze.MechanismAnalysis(co_model)
+    ma.pressure_correction = False
+    ma.open_frame = True
+    ax = ma.plot(plot_variants=['Pt'], save=False).axes[0]
+    assert not ax.spines['top'].get_visible()
+    assert ax.spines['left'].get_visible()

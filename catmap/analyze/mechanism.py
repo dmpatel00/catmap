@@ -1,5 +1,6 @@
 from .analysis_base import *
 from . import labels as plot_labels
+from .style import styled, open_frame
 import numpy as np
 from math import log
 from catmap.functions import convert_formation_energies
@@ -38,7 +39,10 @@ class MechanismAnalysis(MechanismPlot,ReactionModelWrapper,MapPlot):
         self.data_dict = {}
         self.data_print_dict = {}
         MechanismPlot.__init__(self,[0])
+        self.plot_style = 'default'  # see catmap.analyze.style
+        self.open_frame = False  # hide the top and right axes lines
 
+    @styled
     def plot(self,ax=None,plot_variants=None,mechanisms=None,
             labels=None,save=True,method=0):
         """
@@ -360,6 +364,8 @@ class MechanismAnalysis(MechanismPlot,ReactionModelWrapper,MapPlot):
                 ax.set_xticks([])  # the state index means nothing
                 ax.set_xlabel('Reaction coordinate')
             ax.margins(y=0.12)  # room for the state labels
+            if self.open_frame:
+                open_frame(ax)
             if n_lines > 1 and self.legend is not False:
                 ax.legend(frameon=False, fontsize='small')
             fig.subplots_adjust(**self.subplots_adjust_kwargs)
