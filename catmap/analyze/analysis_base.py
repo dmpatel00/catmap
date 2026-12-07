@@ -24,7 +24,9 @@ new_colors=['C'+str(i) for i in range(10)]
 
 def get_colors(n_colors,version='new'):
     """
-    Get n colors from basic_colors.
+    Get n colors: from the catmap palette (Okabe-Ito based, readable
+    with color vision deficiencies; see catmap.analyze.style), from
+    matplotlib's color cycle ('mpl') or the original basic_colors ('old').
 
     :param n_colors: Number of colors
     :type n_colors: int
@@ -35,17 +37,20 @@ def get_colors(n_colors,version='new'):
         else:
             longlist= basic_colors*n_colors
             return longlist[0:n_colors]
-    elif version=='new':
+    elif version=='mpl':
         if n_colors <len(new_colors):
             return new_colors[0:n_colors]
         else:
             longlist= new_colors*n_colors
             return longlist[0:n_colors]
+    else:
+        return palette_colors(n_colors)
 
 from .labels import text_length, species_label
 from .point_labels import label_point
 from .style import (styled, font_points, light_grid, open_frame,
-                    fill_contour_gaps)
+                    fill_contour_gaps, text_color,
+                    get_colors as palette_colors)
 
 
 COLORMAPS = ('viridis', 'cividis', 'YlGnBu_r', 'turbo')  # suggested choices
@@ -271,9 +276,16 @@ class MapPlot:
             self.update_descriptor_args()
             xy,rates = list(zip(*list(mapp)))
             dim = len(xy[0])
+            order = [s for s in (self.surface_names or [])
+                     if s in self.descriptor_dict]
+            order += [s for s in self.descriptor_dict if s not in order]
+            colors = dict(zip(order, get_colors(len(order))))
             for key in self.descriptor_dict:
                 pt_kwargs = self.descriptor_pt_args.get(key,
                         self.default_descriptor_pt_args)
+                if pt_kwargs is not None and 'color' not in pt_kwargs \
+                        and 'c' not in pt_kwargs:
+                    pt_kwargs = dict(pt_kwargs, color=colors[key])
                 lab_kwargs = self.descriptor_label_args.get(key,
                         self.default_descriptor_label_args)
                 if dim == 1:  # x will be descriptor values. y will be rate/coverage/etc.
@@ -413,7 +425,7 @@ class MapPlot:
         if dim == 1:
             x_range = descriptor_ranges[0]
             plot_in = [np.linspace(*x_range+eff_res),maparray[:,rxn_index]]
-            plot = getattr(ax,self.plot_function)(*plot_in)
+            plot = getattr(ax,self.plot_function)(*plot_in, color='0.25')
         elif dim == 2:
             x_range,y_range = descriptor_ranges
             z = maparray[:,:,rxn_index]
@@ -862,7 +874,7 @@ class MechanismPlot:
             xpos = sum(energy_lines[i][0])/len(energy_lines[i][0])
             label_position = label_positions[i]
             args = dict(label_args[i])
-            args.setdefault('color', line_color)
+            args.setdefault('color', text_color(line_color))
             save=None
             if label_position in ['top','ymax']:
                 if 'ha' not in args:
@@ -1083,7 +1095,7 @@ class ScalingPlot:
                             mec='white',mew=0.8)
                     if self.show_surface_labels:
                         label_args = dict(self.label_args)
-                        label_args.setdefault('color', col)
+                        label_args.setdefault('color', text_color(col))
                         if self.surface_label_size:
                             label_args.setdefault('size', self.surface_label_size)
                         label_point(ax, x, y, sf, marker_size=marker_size,

@@ -13,6 +13,8 @@ import pytest  # noqa: E402
 from catmap import ReactionModel, analyze  # noqa: E402
 from catmap.analyze.analysis_base import log_colorbar_ticks  # noqa: E402
 from catmap.analyze import labels  # noqa: E402
+from catmap.analyze.style import text_color as style_text_color  # noqa: E402
+import matplotlib.colors as mpl_colors  # noqa: E402
 
 TUTORIALS = Path(__file__).parent.parent / 'tutorials'
 
@@ -229,13 +231,15 @@ def test_free_energy_diagram(co_model):
     assert list(ax.get_xticks()) == []
     texts = [t.get_text() for t in ax.texts]
     assert 'CO*$_{\\mathrm{s}}$' in texts and 'CO$_{2}$(g)' in texts
-    # each label has the color of its line
+    # each label has the color of its line, darkened for reading on white
     colors = {line.get_label(): line.get_color() for line in ax.lines
               if not line.get_label().startswith('_')}
     for t in ax.texts:
         site = 's' if '{s}' in t.get_text() else 't' if '{t}' in t.get_text() else None
         if site:
-            assert t.get_color() == colors['steps' if site == 's' else 'terraces']
+            line_color = colors['steps' if site == 's' else 'terraces']
+            assert np.allclose(mpl_colors.to_rgb(t.get_color()),
+                               style_text_color(line_color))
 
 
 def test_free_energy_diagram_mechanisms_dict(co_model):
@@ -537,3 +541,54 @@ def test_colormap_object_and_unknown_name():
     assert get_colormap(plt.cm.turbo) is plt.cm.turbo
     with pytest.raises(ValueError, match='Unknown colormap'):
         get_colormap('not_a_colormap')
+
+
+# ---------------------------------------------------------------- palette
+
+from catmap.analyze.style import PALETTE, OKABE_ITO, get_colors as palette  # noqa: E402
+from catmap.analyze.analysis_base import get_colors  # noqa: E402
+
+
+def test_palette_is_okabe_ito_with_yellow_last():
+    assert PALETTE[:len(OKABE_ITO)] == OKABE_ITO
+    assert OKABE_ITO[-1].upper() == '#F0E442'
+    assert len(set(PALETTE)) == len(PALETTE) == 12
+    assert get_colors(3) == PALETTE[:3]
+    assert palette(14)[12:] == PALETTE[:2]  # repeats only after 12
+    assert get_colors(2, version='mpl') == ['C0', 'C1']
+
+
+def test_text_color_is_darkened_but_keeps_hue():
+    import colorsys
+    yellow = mpl_colors.to_rgb('#F0E442')
+    dark = style_text_color('#F0E442')
+    h0, l0, _ = colorsys.rgb_to_hls(*yellow)
+    h1, l1, _ = colorsys.rgb_to_hls(*dark)
+    assert l1 <= 0.4 < l0 and h1 == pytest.approx(h0)
+    assert style_text_color('#000000') == (0., 0., 0.)
+
+
+def test_surface_colors_match_between_map_and_scaling_plot(co_model):
+    fig = vector_map(co_model, 'coverage').plot(save=False)
+    ax = fig.axes[0]
+    map_colors = {}
+    for t in ax.texts:  # each label belongs to the marker at its xy
+        x, y = t.xy
+        for line in ax.lines:
+            xs, ys = line.get_data()
+            if len(xs) == 1 and np.isclose(xs[0], x) and np.isclose(ys[0], y):
+                map_colors[t.get_text()] = mpl_colors.to_hex(line.get_color())
+    sa = analyze.ScalingAnalysis(co_model)
+    sax = sa.plot(save=False).axes[0]
+    scaling_colors = {}
+    for t in sax.texts:
+        x, y = t.xy
+        for line in sax.lines:
+            xs, ys = line.get_data()
+            if len(xs) == 1 and np.isclose(xs[0], x) and np.isclose(ys[0], y):
+                scaling_colors[t.get_text()] = mpl_colors.to_hex(line.get_color())
+    common = set(map_colors) & set(scaling_colors)
+    assert len(common) >= 3
+    for s in common:
+        assert map_colors[s] == scaling_colors[s], s
+    assert set(map_colors.values()) <= {c.lower() for c in PALETTE}

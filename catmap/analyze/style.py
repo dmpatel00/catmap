@@ -16,15 +16,42 @@ plot_style is one of
 - a dict of matplotlib rc settings applied on top of 'default';
 - None: matplotlib's own settings.
 
-Colors are not part of the style.
+The colors catmap chooses itself (surfaces, diagram lines, single-map
+regions) come from PALETTE whatever the style; the style only also sets
+it as the default color cycle.
 """
+import colorsys
 import contextlib
 import functools
 
 import matplotlib
+from cycler import cycler
 import matplotlib.pyplot as plt
 from matplotlib.collections import Collection
 from matplotlib.font_manager import FontProperties
+
+# Okabe & Ito (2008), readable with color vision deficiencies, with the
+# yellow moved to the end (hard to see on white), then colors from Paul
+# Tol's colorblind-friendly "muted" scheme so that up to 12 surfaces or
+# lines get different colors before the list repeats.
+OKABE_ITO = ['#E69F00', '#56B4E9', '#009E73', '#0072B2', '#D55E00',
+             '#CC79A7', '#000000', '#F0E442']
+PALETTE = OKABE_ITO + ['#332288', '#882255', '#999933', '#44AA99']
+
+
+def get_colors(n_colors, palette=None):
+    """n_colors colors of the catmap palette (repeating if needed)."""
+    palette = list(palette or PALETTE)
+    return [palette[i % len(palette)] for i in range(max(int(n_colors), 0))]
+
+
+def text_color(color, max_lightness=0.4):
+    """A color for text drawn in the color of a marker or line: the same
+    hue, darkened if needed so that it reads on white (yellow -> olive)."""
+    r, g, b = matplotlib.colors.to_rgb(color)
+    h, l, s = colorsys.rgb_to_hls(r, g, b)
+    return colorsys.hls_to_rgb(h, min(l, max_lightness), s)
+
 
 _BASE = {
     # text
@@ -44,6 +71,8 @@ _BASE = {
     'ps.fonttype': 42,
     'savefig.dpi': 300,
     'savefig.bbox': 'tight',  # nothing outside the axes is cut off
+    # colors of anything drawn without an explicit color
+    'axes.prop_cycle': cycler(color=PALETTE),
 }
 
 STYLES = {
