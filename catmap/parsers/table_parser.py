@@ -183,7 +183,34 @@ class TableParser(ParserBase):
         parabolic dependence of adsorbate free energy on surface charge density
         """
         self.__dict__.update(kwargs)
-       
+        self._parse_polynomial_params('sigma_params', default=[0.0,0.0,0.0])
+
+    def parse_gc_params(self,**kwargs):
+        """
+        Potential dependence of the free energy from grand-canonical DFT,
+        used by the grand_canonical electrochemical thermo mode. Each entry
+        is a list of polynomial coefficients in (U - gc_reference_potential),
+        highest order first (numpy.poly1d convention), e.g. [c2, c1, c0].
+        Rows with '[]' (or no gc_params column) have no potential dependence
+        beyond the computational hydrogen electrode.
+        """
+        self.__dict__.update(kwargs)
+        self._parse_polynomial_params('gc_params', default=None)
+
+    def _parse_polynomial_params(self, header, default=None):
+        """Read a column of polynomial coefficients (written as
+        [c_n, ..., c_1, c_0]) into species_definitions[species][header], as a
+        list with one entry per surface for adsorbates and transition states
+        and as a single list for gases. Empty entries ('[]', or a row without
+        the column) become `default`. Species with no row in the input file
+        get no entry; a gas with no row raises a ValueError only when a
+        default is given (i.e. the parameter is required)."""
+        def to_params(value):
+            value = (value or '').strip()
+            if value in ('', '[]', 'None'):
+                return default
+            return [float(v) for v in value.strip('[').strip(']').split(',')]
+
         all_ads = [k for k in self.species_definitions.keys()
                    if self.species_definitions[k].get('type',None) != 'site']
 
@@ -197,68 +224,64 @@ class TableParser(ParserBase):
                      'Ensure that all species which are explicitly set in "species_definitions" '+\
                      'are also defined in the reaction network ("rxn_expressions"). This definition '+\
                      'will be ignored.')
-            else:
-                site = self.species_definitions[adsdef]['site']
-                alternative_names = self.species_definitions[adsdef].get(
-                        'alternative_names',[])
-                adsnames = [ads]+alternative_names
+                continue
+            site = self.species_definitions[adsdef]['site']
+            alternative_names = self.species_definitions[adsdef].get(
+                    'alternative_names',[])
+            adsnames = [ads]+alternative_names
 
-                sites = self.species_definitions[site]['site_names']
-                infodict = {}
-                for linedict in self._line_dicts:
-                    if (
-                            linedict['species_name'] in adsnames and 
-                            linedict['site_name'] in sites and 
-                            linedict['surface_name'] in list(self.surface_names)+['None']
-                            ):
-                        
-                        #The following clause ensures that the low-coverage limit
-                        #is used unless otherwise specified. 
-                        #It should probably be abstracted out into something cleaner.
-                        pass_dict = {}
-                        surf = linedict['surface_name']
-                        for cvg_key in ['coverage','coadsorbate_coverage']:
-                            pass_dict[cvg_key] = True
-                            if cvg_key in linedict:
-                                standard_cvg = getattr(self,'standard_'+cvg_key, None)
-                                if standard_cvg in ['min','minimum',None]:
-                                    if surf in infodict:
-                                        if linedict[cvg_key] > infodict[surf][cvg_key]:
-                                            pass_dict[cvg_key] = False
-                                else:
-                                    if linedict[cvg_key] != standard_cvg:
+            sites = self.species_definitions[site]['site_names']
+            infodict = {}
+            for linedict in self._line_dicts:
+                if (
+                        linedict['species_name'] in adsnames and
+                        linedict['site_name'] in sites and
+                        linedict['surface_name'] in list(self.surface_names)+['None']
+                        ):
+
+                    #The following clause ensures that the low-coverage limit
+                    #is used unless otherwise specified.
+                    pass_dict = {}
+                    surf = linedict['surface_name']
+                    for cvg_key in ['coverage','coadsorbate_coverage']:
+                        pass_dict[cvg_key] = True
+                        if cvg_key in linedict:
+                            standard_cvg = getattr(self,'standard_'+cvg_key, None)
+                            if standard_cvg in ['min','minimum',None]:
+                                if surf in infodict:
+                                    if linedict[cvg_key] > infodict[surf][cvg_key]:
                                         pass_dict[cvg_key] = False
+                            else:
+                                if linedict[cvg_key] != standard_cvg:
+                                    pass_dict[cvg_key] = False
 
-                        if False not in pass_dict.values():
-                            infodict[surf] = linedict #map(float,linedict.strip('[').strip(']').split(','))
-                
-                #format sigma_params
-                for surf in infodict:
-                    if infodict[surf]['sigma_params']!='[]':
-                        infodict[surf]['sigma_params']=map(float,infodict[surf]['sigma_params'].strip('[').strip(']').split(','))
-                    else:
-                        infodict[surf]['sigma_params']=[0.0,0.0,0.0]
+                    if False not in pass_dict.values():
+                        infodict[surf] = linedict
 
+            if not infodict:
+                if (self.species_definitions[adsdef]['type'] in ['gas']
+                        and default is not None):
+                    raise ValueError('No '+header+' found for '+str(adsdef)+'. Check input file.')
+                continue
+
+            if self.species_definitions[adsdef]['type'] not in ['gas']:
                 paramlist = []
                 sources = []
-                if self.species_definitions[adsdef]['type'] not in ['gas']:
-                    for surf in self.surface_names:
-                        if surf in infodict:
-                            sp = infodict[surf]['sigma_params']
-                            paramlist.append(sp)
-                            sources.append(infodict[surf]['reference'].strip())
-                        else:
-                            paramlist.append(None)
-                    self.species_definitions[adsdef]['sigma_params'] = paramlist
-                    self.species_definitions[adsdef]['sigma_params_source'] = sources
-                else:
-                    if 'None' in infodict:
-                        sp = infodict['None']['sigma_params']
-                        self.species_definitions[adsdef]['sigma_params'] = sp
-                        self.species_definitions[adsdef]['sigma_params_source'] = \
-                                infodict['None']['reference'].strip()
+                for surf in self.surface_names:
+                    if surf in infodict:
+                        paramlist.append(to_params(infodict[surf].get(header)))
+                        sources.append(infodict[surf]['reference'].strip())
                     else:
-                        raise ValueError('No sigma_params found for '+str(adsdef)+'. Check input file.')
+                        paramlist.append(None)
+                self.species_definitions[adsdef][header] = paramlist
+                self.species_definitions[adsdef][header+'_source'] = sources
+            elif 'None' in infodict:
+                self.species_definitions[adsdef][header] = \
+                        to_params(infodict['None'].get(header))
+                self.species_definitions[adsdef][header+'_source'] = \
+                        infodict['None']['reference'].strip()
+            elif default is not None:
+                raise ValueError('No '+header+' found for '+str(adsdef)+'. Check input file.')
 
     def parse_frequencies(self,**kwargs):
         self.__dict__.update(kwargs)
