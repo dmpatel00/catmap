@@ -40,10 +40,11 @@ described in the tutorials:
    of this notation.  How ``beta`` applies to oxidation steps depends on how the
    transition state is given; see `Transfer coefficient`_ below.
 -  In the .mkm file, ``electrochemical_thermo_mode`` can be specified to
-   one of three possible values (defaults to
+   one of these values (defaults to
    ``simple_electrochemical``): ``simple_electrochemical``,
-   ``hbond_electrochemical``, and
-   ``hbond_with_estimates_electrochemical``. "simple" only adds free
+   ``hbond_electrochemical``,
+   ``hbond_with_estimates_electrochemical``, and ``grand_canonical`` (see
+   `Grand-canonical DFT`_ below). "simple" only adds free
    energy corrections to adsorbates and transition states to account for
    voltage and beta. "hbond" will take a default or user-provided
    ``hbond_dict`` to correct each species for hydrogen bonding
@@ -115,6 +116,58 @@ direction of an electron-transfer step has transfer coefficient
 
 With the symmetric default ``beta = 0.5`` both conventions give the same
 result.
+
+Grand-canonical DFT
+-------------------
+
+``electrochemical_thermo_mode = 'grand_canonical'`` adds potential-dependent
+free energies from grand-canonical (fixed-potential) DFT on top of
+``simple_electrochemical``. Each adsorbate or transition state with
+``gc_params`` gets the correction
+
+.. math::
+
+   \Delta G(U) = p(U_\mathrm{SHE} - U_0) - p(0),
+
+where :math:`p` is the polynomial with coefficients
+``gc_params = [c_n, ..., c_1, c_0]`` (highest order first, as in
+``numpy.poly1d``) and :math:`U_0` is ``gc_reference_potential`` (default
+0 V vs SHE). The formation energy in the input file is the free energy at
+:math:`U_0`, so :math:`c_0` is ignored. The usual GC-DFT parabola
+
+.. math::
+
+   G(U) = G(U_0) - \Delta q\,(U - U_0) - \tfrac{C}{2}(U - U_0)^2
+
+is ``gc_params = [-C/2, -dq, 0]``. :math:`U_\mathrm{SHE}` is the voltage on
+the SHE scale; on the RHE scale it is converted with
+:math:`k_B T \ln(10)\,\mathrm{pH}`.
+
+-  The whole electrons transferred in the reaction network (``pe_g``,
+   ``ele_g``, protons and hydroxide) are still counted by the
+   computational hydrogen electrode, so ``gc_params`` describe the
+   potential dependence beyond it: for an adsorbate, that of its GC-DFT
+   formation energy relative to the clean surface at the same potential.
+-  An electrochemical transition state with ``gc_params`` takes its
+   potential dependence from ``gc_params`` instead of ``beta``: the barrier
+   from its initial state changes by :math:`p(U_\mathrm{SHE}-U_0) - p(0)`.
+   ``gc_params = [beta, 0]`` with ``gc_reference_potential`` equal to
+   ``extrapolated_potential`` reproduces ``simple_electrochemical``.
+   Electrochemical transition states without ``gc_params`` keep the
+   ``beta`` treatment.
+-  ``gc_params`` can be set in the .mkm file, e.g.
+   ``species_definitions['H_s'] = {'gc_params': [-0.3, 0.15, 0.0]}``, or
+   read from a ``gc_params`` column of the input file by adding
+   ``'gc_params'`` to ``parse_headers``
+   (``parse_headers = ['formation_energy', 'frequencies', 'gc_params']``).
+   Use ``[]`` in the column for species without potential dependence. The
+   ThermodynamicScaler models a single surface.
+-  :math:`U_0` can be set per species, for species fitted around
+   different potentials: ``species_definitions['H_s']['gc_reference_potential']
+   = -0.5``, or a ``gc_reference_potential`` column in the input file (read
+   together with ``gc_params``; leave an entry empty to use the global
+   value). That species' formation energy in the input file is then its
+   free energy at its own :math:`U_0`.
 
 Examples
 --------

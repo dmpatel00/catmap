@@ -144,6 +144,7 @@ class ThermoCorrections(ReactionModelWrapper):
                 atoms_dict = {},
                 frequency_dict = {},
                 force_recalculation = False,
+                gc_reference_potential = 0.0,
                 )
         self._required = {'thermodynamic_corrections':list,
                 'thermodynamic_variables':list,
@@ -1346,6 +1347,105 @@ class ThermoCorrections(ReactionModelWrapper):
                     thermo_dict[ads] += p(sigma)-z[-1] #c1*sigma + c2*sigma**2
                 else:
                     thermo_dict[ads] = p(sigma)-z[-1] #c1*sigma + c2*sigma**2
+        return thermo_dict
+
+    def _species_polynomial(self, species, key):
+        """numpy.poly1d of the polynomial coefficients stored in
+        species_definitions[species][key], or None if the species has none.
+        The coefficients can be given directly as [c_n, ..., c_1, c_0] (e.g.
+        in species_definitions in the setup file) or as one such list per
+        surface, as the table parser stores them; the ThermodynamicScaler
+        models one surface, so the first entry is used."""
+        params = self.species_definitions.get(species, {}).get(key, None)
+        if params is None:
+            return None
+        params = list(params)
+        if params and (params[0] is None or hasattr(params[0], '__len__')):
+            if len(self.surface_names) > 1:
+                raise ValueError(
+                    key + ' are only supported for a single surface; got ' +
+                    str(len(self.surface_names)) + ' surfaces.')
+            params = params[0]
+            if params is None:
+                return None
+        if len(params) == 0:
+            return None
+        return np.poly1d([float(c) for c in params])
+
+    def _gc_reference_potential(self, species):
+        """Reference potential (V vs SHE) of the gc_params and formation
+        energy of a species: species_definitions[species]
+        ['gc_reference_potential'] if set (a number, or one entry per surface
+        as the table parser stores it; None or an empty entry falls back),
+        otherwise the model's gc_reference_potential."""
+        U0 = self.species_definitions.get(species, {}).get(
+                'gc_reference_potential', None)
+        if isinstance(U0, (list, tuple)):
+            U0 = U0[0] if U0 else None
+        if U0 is None:
+            return float(self.gc_reference_potential)
+        return float(U0)
+
+    def grand_canonical(self):
+        """
+        Potential-dependent free energies from grand-canonical (fixed
+        potential) DFT, on top of simple_electrochemical.
+
+        Each adsorbate or transition state with 'gc_params' (a gc_params
+        column in the input file, or species_definitions[species]['gc_params']
+        in the setup file) gets the correction
+
+            dG(U) = p(U_SHE - gc_reference_potential) - p(0)
+
+        where p = numpy.poly1d(gc_params), i.e. gc_params = [c_n, ..., c_1, c_0]
+        with the highest order first. The usual GC-DFT parabola
+        G(U) = G(U0) - dq*(U - U0) - C/2*(U - U0)**2 is gc_params =
+        [-C/2, -dq, 0] with gc_reference_potential = U0. The formation energy
+        in the input file is the value at gc_reference_potential, so the
+        constant term c_0 is ignored. U_SHE is the voltage on the SHE scale
+        (converted from RHE with kB*T*ln(10)*pH when
+        potential_reference_scale = 'RHE'), since GC-DFT potentials are
+        absolute potentials. gc_reference_potential defaults to 0 V vs SHE;
+        species_definitions[species]['gc_reference_potential'] (or a
+        gc_reference_potential column in the input file) overrides it for one
+        species, whose formation energy is then the value at that potential.
+
+        The whole electrons transferred in the reaction network (pe_g, ele_g
+        and the proton/hydroxide species) are still handled by the
+        computational hydrogen electrode, so gc_params describe the potential
+        dependence beyond it: for an adsorbate, of its GC-DFT formation energy
+        relative to the clean surface at the same potential.
+
+        Electrochemical transition states with gc_params take their potential
+        dependence from gc_params alone instead of the transfer coefficient:
+        relative to the initial state, the barrier changes by
+        p(U_SHE - gc_reference_potential) - p(0). gc_params = [beta, 0] with
+        gc_reference_potential = extrapolated_potential (on the SHE scale)
+        reproduces simple_electrochemical. Electrochemical transition states
+        without gc_params keep the beta treatment of simple_electrochemical.
+        """
+        thermo_dict = self.simple_electrochemical()
+        # voltage_diff_drop is left out, as in simple_electrochemical
+        voltage = self.voltage - self.voltage_diff_drop
+        if self.potential_reference_scale == 'RHE':
+            U_SHE = voltage - self.pH_shift()*self.pH
+        else:
+            U_SHE = voltage
+
+        echem_TS = [TS for TS in self.transition_state_names if
+            'pe' in TS.split('_')[0] or 'ele' in TS.split('_')[0]]
+        for ads in list(self.adsorbate_names) + list(self.transition_state_names):
+            p = self._species_polynomial(ads, 'gc_params')
+            if p is None:
+                continue
+            dU = U_SHE - self._gc_reference_potential(ads)
+            correction = float(p(dU) - p(0))
+            if ads in echem_TS:
+                # replace the beta*(U - U_ref) dependence of
+                # simple_electrochemical, keeping the -U shift that moves
+                # the transition state along with its initial state
+                thermo_dict[ads] = -voltage
+            thermo_dict[ads] = thermo_dict.get(ads, 0.) + correction
         return thermo_dict
 
     def homogeneous_field(self):
