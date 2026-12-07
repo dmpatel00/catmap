@@ -174,6 +174,12 @@ class ReactionModel:
         if not hasattr(self.resolution, '__iter__'):
             self.resolution = [self.resolution]*len(self.descriptor_names)
 
+        # Let the scaler adjust the descriptor space (e.g. the surface axis
+        # of MultiSurfaceThermodynamicScaler).
+        prepare = getattr(self.scaler, 'prepare_descriptor_space', None)
+        if callable(prepare):
+            prepare()
+
         # Set numerical representation.
         if self.numerical_representation == 'mpmath':
             import mpmath as mp

@@ -174,3 +174,37 @@ micro-kinetic model for a screening study and one for a "reaction condition"
 study (and vice-versa). Only a few lines of the "setup file" need to be
 changed. This is one advantage of CatMAP - once you setup a reaction model once
 you can re-use it for several different analyses.
+
+Several surfaces
+----------------
+
+ThermodynamicScaler models one surface. To compare several surfaces in one
+run, use :code:`scaler = 'MultiSurfaceThermodynamicScaler'` and make one of
+the two descriptors :code:`'surface'`:
+
+.. code:: python
+
+    scaler = 'MultiSurfaceThermodynamicScaler'
+    surface_names = ['Pt', 'Au']
+    descriptor_names = ['surface', 'voltage']
+    descriptor_ranges = [[0, 1], [-0.2, -1.0]]
+    resolution = [2, 5]
+    temperature = 300
+
+The surface axis runs over the indices 0, 1, ... of :code:`surface_names`
+(0 is Pt and 1 is Au here), so the maps hold, for example, the rate against
+voltage on each surface. Its range and resolution are set automatically to
+one point per surface when the model runs, replacing whatever
+:code:`descriptor_ranges` and :code:`resolution` give for it. Because the
+surface takes one of the two descriptor axes, only one thermodynamic
+variable (temperature, pressure, voltage, ...) can be mapped per run; set
+the others as fixed values, like :code:`temperature` above.
+
+At each point the model uses that surface's data: formation energies,
+per-surface thermodynamic parameters such as ``gc_params`` and
+``gc_reference_potential`` (see :doc:`electrochemistry`), and adsorbate
+interaction parameters. Every adsorbate and transition state needs a
+formation energy on every surface. Vibrational frequencies are stored once
+per species, not per surface, so all surfaces share them. Interaction
+parameters given directly with ``interaction_parameters`` are used for every
+surface.

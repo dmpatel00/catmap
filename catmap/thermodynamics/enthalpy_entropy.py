@@ -1349,23 +1349,32 @@ class ThermoCorrections(ReactionModelWrapper):
                     thermo_dict[ads] = p(sigma)-z[-1] #c1*sigma + c2*sigma**2
         return thermo_dict
 
+    def _surface_index(self, key):
+        """Index into per-surface parameters: the surface_index set by
+        MultiSurfaceThermodynamicScaler, or 0 for a single surface."""
+        index = getattr(self, 'surface_index', None)
+        if index is None:
+            if len(self.surface_names) > 1:
+                raise ValueError(
+                    'Per-surface ' + key + ' with ' +
+                    str(len(self.surface_names)) + ' surfaces need '
+                    'MultiSurfaceThermodynamicScaler.')
+            return 0
+        return int(index)
+
     def _species_polynomial(self, species, key):
         """numpy.poly1d of the polynomial coefficients stored in
         species_definitions[species][key], or None if the species has none.
         The coefficients can be given directly as [c_n, ..., c_1, c_0] (e.g.
         in species_definitions in the setup file) or as one such list per
-        surface, as the table parser stores them; the ThermodynamicScaler
-        models one surface, so the first entry is used."""
+        surface, as the table parser stores them; then the entry of the
+        current surface is used (see _surface_index)."""
         params = self.species_definitions.get(species, {}).get(key, None)
         if params is None:
             return None
         params = list(params)
         if params and (params[0] is None or hasattr(params[0], '__len__')):
-            if len(self.surface_names) > 1:
-                raise ValueError(
-                    key + ' are only supported for a single surface; got ' +
-                    str(len(self.surface_names)) + ' surfaces.')
-            params = params[0]
+            params = params[self._surface_index(key)]
             if params is None:
                 return None
         if len(params) == 0:
@@ -1381,7 +1390,7 @@ class ThermoCorrections(ReactionModelWrapper):
         U0 = self.species_definitions.get(species, {}).get(
                 'gc_reference_potential', None)
         if isinstance(U0, (list, tuple)):
-            U0 = U0[0] if U0 else None
+            U0 = U0[self._surface_index('gc_reference_potential')] if U0 else None
         if U0 is None:
             return float(self.gc_reference_potential)
         return float(U0)
