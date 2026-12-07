@@ -48,6 +48,23 @@ from .style import (styled, font_points, light_grid, open_frame,
                     fill_contour_gaps)
 
 
+COLORMAPS = ('viridis', 'cividis', 'YlGnBu_r', 'turbo')  # suggested choices
+
+
+def get_colormap(colormap):
+    """A matplotlib colormap from a name or a colormap (None: viridis)."""
+    if colormap is None:
+        colormap = 'viridis'
+    if isinstance(colormap, str):
+        import matplotlib
+        try:
+            return matplotlib.colormaps[colormap]
+        except KeyError:
+            raise ValueError('Unknown colormap %r; e.g. one of %s'
+                             % (colormap, ', '.join(COLORMAPS)))
+    return colormap
+
+
 def grid_shape(n_panels, n_columns=None):
     """(rows, columns) for n_panels subplots. With n_columns given, that
     many columns; otherwise the grid with the fewest empty slots among
@@ -146,6 +163,14 @@ class MapPlot:
     :param n_ticks: Number of ticks
     :type n_ticks: int
 
+    :param colormap: Colormap of 2-d maps: a name or a matplotlib colormap.
+        Defaults to 'viridis'; other good choices are 'cividis' (also for
+        color vision deficiencies), 'YlGnBu_r' (the default before) and
+        'turbo' (high contrast, but a rainbow map: it shows boundaries that
+        are not in the data and is hard to read for color-blind readers).
+        Any matplotlib colormap name works.
+    :type colormap: str or matplotlib.colors.Colormap
+
     :param descriptor_labels: Label of descriptors
     :type descriptor_labels: list
 
@@ -180,7 +205,7 @@ class MapPlot:
                         n_ticks=6,
                         plot_function=None,
                         colorbar=True,
-                        colormap=plt.cm.YlGnBu_r,
+                        colormap='viridis',
                         axis_label_decimals=2,
                         log_scale=False,
                         colorbar_label=None,
@@ -315,7 +340,7 @@ class MapPlot:
             if not self.plot_function:
                 self.plot_function = 'contourf'
             if 'cmap' not in plot_args:
-                plot_args['cmap'] = self.colormap
+                plot_args['cmap'] = get_colormap(self.colormap)
 
         eff_res =self.resolution*self.resolution_enhancement
         if self.min:

@@ -515,3 +515,25 @@ def test_free_energy_diagram_open_frame(co_model):
     ax = ma.plot(plot_variants=['Pt'], save=False).axes[0]
     assert not ax.spines['top'].get_visible()
     assert ax.spines['left'].get_visible()
+
+
+# --------------------------------------------------------------- colormap
+
+from catmap.analyze.analysis_base import get_colormap, COLORMAPS  # noqa: E402
+
+
+def test_default_colormap_is_viridis(co_model):
+    fig = vector_map(co_model, 'coverage').plot(save=False)
+    assert fig.axes[0].collections[0].get_cmap().name == 'viridis'
+
+
+@pytest.mark.parametrize('name', COLORMAPS)
+def test_colormap_by_name(co_model, name):
+    fig = vector_map(co_model, 'coverage', colormap=name).plot(save=False)
+    assert fig.axes[0].collections[0].get_cmap().name == name
+
+
+def test_colormap_object_and_unknown_name():
+    assert get_colormap(plt.cm.turbo) is plt.cm.turbo
+    with pytest.raises(ValueError, match='Unknown colormap'):
+        get_colormap('not_a_colormap')
