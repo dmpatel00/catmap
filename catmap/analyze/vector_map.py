@@ -1,5 +1,7 @@
 from .analysis_base import *
 from string import Template
+from . import labels as plot_labels
+from .style import styled
 
 
 class VectorMap(MapPlot, ReactionModelWrapper):
@@ -20,6 +22,9 @@ class VectorMap(MapPlot, ReactionModelWrapper):
         self.threshold = 0 #count anything less than this as 0
         self.labels = None
         self.plot_precision = 5 #round to this precision when testing for uniqueness
+        self.pretty_labels = True #readable titles, e.g. CO$_2$(g), O* + CO* -> CO$_2$(g)
+        self.plot_style = 'default' #see catmap.analyze.style; None: matplotlib's settings
+        self.open_frame = False #hide the top and right axes lines of 1-d plots
 
     def get_pts_cols(self):
         """
@@ -88,18 +93,26 @@ class VectorMap(MapPlot, ReactionModelWrapper):
             include_indices = include_idxs
         return include_indices
 
+    def default_value_label(self, log=False):
+        """e.g. 'coverage [ML]', or 'log10(rate / s^-1)' on a log color
+        scale; set colorbar_label to replace it ('' for none)."""
+        return plot_labels.value_label(self.plot_variable, log=log)
+
     def get_labels(self):
         """
         .. todo:: __doc__
         """
         labels = self.output_labels[self.plot_variable]
-        if self.label_template:
+        if getattr(self, 'label_template', None):
             template = Template(self.label_template)
-            label_strs = [template.substitute({'i':li}) for li in labels]
+            labels = [template.substitute({'i':li}) for li in labels]
+        elif self.pretty_labels:
+            labels = [plot_labels.label(li, self._rxm) for li in labels]
         else:
             labels = [str(li) for li in labels]
         return labels
 
+    @styled
     def plot(self,ax=None,ax_list=None,save=True):
         """
         .. todo:: __doc__
@@ -108,10 +121,14 @@ class VectorMap(MapPlot, ReactionModelWrapper):
         include_indices = self.get_included_indices(pts,cols)
         datas = list(zip(*cols))
         mapp = list(zip(pts,datas))
-        if not self.labels:
+        if self.labels:
+            self.map_plot_labels = list(self.labels)
+        else:
             self.map_plot_labels = self.get_labels()
         if not self.descriptor_labels:
-            self.descriptor_labels = self.descriptor_names
+            self.descriptor_labels = [
+                plot_labels.descriptor_label(n, self._rxm)
+                if self.pretty_labels else n for n in self.descriptor_names]
         if self.plot_mode == 'separate':
             fig = self.plot_separate(mapp,ax_list,indices=include_indices)
         elif self.plot_mode == 'single':
@@ -119,7 +136,7 @@ class VectorMap(MapPlot, ReactionModelWrapper):
                 ax = ax_list[0]
             else:
                 ax = None
-            fig = self.plot_weighted(mapp,ax=ax,indices=idxs)
+            fig = self.plot_weighted(mapp,ax=ax,indices=include_indices)
         for ax in plt.gcf().axes:
             ax.set_aspect('auto')
 
