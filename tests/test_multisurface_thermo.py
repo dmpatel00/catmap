@@ -1,5 +1,6 @@
-"""MultiSurfaceThermodynamicScaler: ThermodynamicScaler with a 'surface'
-descriptor axis running over surface_names."""
+"""MultiSurfaceThermodynamicScaler: several surfaces in one model, either
+with a 'surface' descriptor axis running over surface_names or, without
+one, a full map for each surface."""
 import pytest
 
 from test_echem_species import run
@@ -9,19 +10,33 @@ TWO = Path(__file__).parent / 'config' / 'alkaline_HER_two_surfaces'
 VARS = ['coverage', 'rate', 'production_rate', 'free_energy']
 
 
-def single_surface(surface, extra=''):
+def voltage_temperature(text, T=(300, 300), res=1):
+    """Map voltage x temperature instead of surface x voltage."""
+    return (text.replace("descriptor_names = ['surface', 'voltage']",
+                         "descriptor_names = ['voltage', 'temperature']")
+                .replace("descriptor_ranges = [[0, 1], [-0.2, -1.0]]",
+                         "descriptor_ranges = [[-0.2, -1.0], [{}, {}]]".format(*T))
+                .replace("resolution = [2, 5]", "resolution = [5, {}]".format(res)))
+
+
+# per-surface mode: voltage x temperature on each surface
+PER_SURFACE = dict(T=(300, 340), res=3)
+
+
+def per_surface(extra=''):
+    def edit(text):
+        return voltage_temperature(text, **PER_SURFACE) + extra
+    return edit
+
+
+def single_surface(surface, extra='', **kwargs):
     """Edit: the same model with ThermodynamicScaler on one surface, mapped
-    over voltage at 300 K."""
+    over voltage at 300 K (or voltage x temperature with kwargs)."""
     def edit(text):
         text = (text.replace("'MultiSurfaceThermodynamicScaler'", "'ThermodynamicScaler'")
                     .replace("surface_names = ['Pt', 'Au']",
-                             "surface_names = [{!r}]".format(surface))
-                    .replace("descriptor_names = ['surface', 'voltage']",
-                             "descriptor_names = ['voltage', 'temperature']")
-                    .replace("descriptor_ranges = [[0, 1], [-0.2, -1.0]]",
-                             "descriptor_ranges = [[-0.2, -1.0], [300, 300]]")
-                    .replace("resolution = [2, 5]", "resolution = [5, 1]"))
-        return text + extra
+                             "surface_names = [{!r}]".format(surface)))
+        return voltage_temperature(text, **kwargs) + extra
     return edit
 
 
@@ -130,16 +145,6 @@ def test_surface_axis_can_be_second(tmp_path):
             assert points2[(U, i)] == pytest.approx(vals, rel=1e-9, abs=1e-30), var
 
 
-def test_needs_surface_descriptor(tmp_path):
-    def edit(text):
-        return (text.replace("descriptor_names = ['surface', 'voltage']",
-                             "descriptor_names = ['voltage', 'temperature']")
-                    .replace("descriptor_ranges = [[0, 1], [-0.2, -1.0]]",
-                             "descriptor_ranges = [[-0.2, -1.0], [300, 300]]"))
-    with pytest.raises(ValueError, match="needs 'surface' in descriptor_names"):
-        run(tmp_path, TWO, 'input.mkm', edit)
-
-
 def test_missing_energy_on_a_surface(tmp_path):
     src = tmp_path / 'src'
     src.mkdir()
@@ -149,3 +154,106 @@ def test_missing_energy_on_a_surface(tmp_path):
         if not l.startswith('Au\t111\tH2O-ele')) + '\n')
     with pytest.raises(ValueError, match='No formation energy for H2O-ele_s on surface Au'):
         run(tmp_path, src, 'input.mkm')
+
+
+# ------------------------------------------------- one map per surface
+
+def assert_surface_maps_match(multi, singles):
+    """select_surface(s) gives the maps of the single-surface run on s."""
+    for surface, single in zip(['Pt', 'Au'], singles):
+        multi.select_surface(surface)
+        for var in VARS:
+            labels, points = by_point(multi, var)
+            ref_labels, ref = by_point(single, var)
+            assert labels == ref_labels, var
+            assert sorted(points) == sorted(ref) and len(ref) == 15, var
+            for pt, vals in ref.items():
+                assert points[pt] == pytest.approx(vals, rel=1e-9, abs=1e-30), \
+                    (surface, var, pt)
+
+
+@pytest.mark.parametrize('case', ['plain', 'interactions'])
+def test_per_surface_maps_match_single_surface_models(tmp_path, case):
+    """Without a 'surface' descriptor each surface gets the full
+    voltage x temperature map."""
+    multi_extra = singles_extra = ['', '']
+    if case == 'interactions':
+        multi_extra = ("\nadsorbate_interaction_model = 'first_order'"
+                       "\nspecies_definitions['H_s'] = {'self_interaction_parameter': [0.3, 1.2]}\n")
+        singles_extra = ["\nadsorbate_interaction_model = 'first_order'"
+                         "\nspecies_definitions['H_s'] = {{'self_interaction_parameter': [{}]}}\n"
+                         .format(e) for e in [0.3, 1.2]]
+    else:
+        multi_extra = ''
+    multi = run(tmp_path, TWO, 'input.mkm', per_surface(multi_extra))
+    singles = [run(tmp_path, TWO, 'input.mkm',
+                   single_surface(s, singles_extra[i], **PER_SURFACE))
+               for i, s in enumerate(['Pt', 'Au'])]
+    assert sorted(multi.surface_maps) == ['Au', 'Pt']
+    assert_surface_maps_match(multi, singles)
+
+
+def test_per_surface_files_and_empty_standard_maps(tmp_path):
+    from catmap import analyze
+    m = run(tmp_path, TWO, 'input.mkm', per_surface())
+    work = Path(m.data_file).parent
+    for name in ['out_Pt.pkl', 'out_Au.pkl', 'out_Pt.log', 'out_Au.log', 'out.pkl']:
+        assert (work / name).exists(), name
+    assert m.data_file == str(work / 'out.pkl')
+    assert m.log_file == str(work / 'out.log')
+    assert m.surface_index is None
+    for var in VARS:
+        assert getattr(m, var + '_map') is None
+    vm = analyze.VectorMap(m)
+    vm.plot_variable = 'production_rate'
+    with pytest.raises(AttributeError, match='select_surface'):
+        vm.get_pts_cols()
+    m.select_surface(1)
+    _, G = by_point(m, 'free_energy')
+    m.select_surface('Au')
+    assert by_point(m, 'free_energy')[1] == G
+    # analysis classes copy the model, so select the surface first
+    vm = analyze.VectorMap(m)
+    vm.plot_variable = 'production_rate'
+    vm.get_pts_cols()
+    with pytest.raises(ValueError, match="No maps for surface 'Cu'"):
+        m.select_surface('Cu')
+
+
+def test_per_surface_second_run_reuses_results(tmp_path):
+    m = run(tmp_path, TWO, 'input.mkm', per_surface())
+    maps = {s: {k: v for k, v in mp.items()} for s, mp in m.surface_maps.items()}
+    calls = []
+    m.descriptor_space_analysis = lambda: calls.append(1)
+    m.run()
+    assert calls == []
+    assert m.surface_maps == maps
+
+
+def test_per_surface_rerun_from_saved_data(tmp_path):
+    """A new model reading the saved data_file starts each surface from
+    its own saved results and reproduces them."""
+    import os
+    from catmap import ReactionModel
+    m = run(tmp_path, TWO, 'input.mkm', per_surface())
+    work = Path(m.data_file).parent
+    cwd = os.getcwd()
+    os.chdir(work)
+    try:
+        m2 = ReactionModel(setup_file='input.mkm')
+        m2.output_variables += ['production_rate', 'free_energy']
+        m2.data_file = str(work / 'out.pkl')
+        m2.log_file = str(work / 'out.log')
+        m2.load_data_file()
+        assert sorted(m2.surface_maps) == ['Au', 'Pt']
+        m2.run()
+    finally:
+        os.chdir(cwd)
+    for s in ['Pt', 'Au']:
+        m.select_surface(s)
+        m2.select_surface(s)
+        for var in VARS:
+            a, b = by_point(m, var), by_point(m2, var)
+            assert a[0] == b[0] and sorted(a[1]) == sorted(b[1])
+            for pt in a[1]:
+                assert b[1][pt] == pytest.approx(a[1][pt], rel=1e-6, abs=1e-20), (s, var)

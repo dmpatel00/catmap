@@ -10,8 +10,7 @@ class ThermodynamicScaler(ScalerBase):
     def get_electronic_energies(self,descriptors):
         if len(self.surface_names) > 1: 
             raise IndexError('ThermodynamicScaler works only with a single '
-                    'surface; use MultiSurfaceThermodynamicScaler with a '
-                    "'surface' descriptor for several.")
+                    'surface; use MultiSurfaceThermodynamicScaler for several.')
 
         if self.adsorbate_interaction_model not in [None,'ideal']:
             if not getattr(self.thermodynamics.adsorbate_interactions,'_parameterized',None):
@@ -97,37 +96,49 @@ class ThermodynamicScaler(ScalerBase):
 
 
 class MultiSurfaceThermodynamicScaler(ThermodynamicScaler):
-    """ThermodynamicScaler for several surfaces at once.
+    """ThermodynamicScaler for several surfaces in one model, in one of two
+    ways:
 
-    One of the two descriptors must be 'surface', e.g.
-    descriptor_names = ['surface', 'voltage']. The surface axis runs over
-    the indices 0 .. N-1 of surface_names; its range and resolution are set
-    automatically when the model runs, so whatever descriptor_ranges and
-    resolution give for it is replaced. At each point the energies of
-    surface_names[i] are used: formation energies, per-surface thermodynamic
-    parameters (gc_params, gc_reference_potential) and adsorbate interaction
-    parameters. The surface index is available to other parts of the model
-    as surface_index.
+    - With 'surface' as one of the two descriptors, e.g.
+      descriptor_names = ['surface', 'voltage'], the surface is a map axis
+      running over the indices 0 .. N-1 of surface_names. Its range and
+      resolution are set automatically when the model runs, so whatever
+      descriptor_ranges and resolution give for it is replaced.
+    - Without a 'surface' descriptor, e.g.
+      descriptor_names = ['voltage', 'temperature'], ReactionModel.run maps
+      the two descriptors once for each surface. The maps of all surfaces
+      are collected in surface_maps; select_surface(name) puts one
+      surface's maps into the usual coverage_map, rate_map, ... attributes.
+
+    At each point the energies of the current surface are used: formation
+    energies, per-surface thermodynamic parameters (gc_params,
+    gc_reference_potential) and adsorbate interaction parameters. The
+    surface index is available to other parts of the model as
+    surface_index.
 
     Vibrational frequencies are stored once per species, not per surface,
     so all surfaces share them."""
 
     surface_descriptor = 'surface'
 
+    def maps_per_surface(self):
+        """True when ReactionModel.run should map the descriptors once for
+        each surface (no 'surface' descriptor)."""
+        return self.surface_descriptor not in list(self.descriptor_names or [])
+
     def prepare_descriptor_space(self):
-        """Set the range and resolution of the surface axis and make the
-        thermodynamic corrections depend on the surface. Called by
-        ReactionModel.run before mapping."""
-        names = list(self.descriptor_names or [])
-        if self.surface_descriptor not in names:
-            raise ValueError(
-                "MultiSurfaceThermodynamicScaler needs 'surface' in "
-                "descriptor_names, e.g. ['surface', 'voltage']; got " +
-                str(names) + '.')
+        """Set the range and resolution of the surface axis (if 'surface'
+        is a descriptor) and make the thermodynamic corrections depend on
+        the surface. Called by ReactionModel.run before mapping."""
+        if len(self.surface_names or []) < 1:
+            raise ValueError('No surface_names given.')
+        if 'surface_index' not in self.thermodynamic_variables:
+            self.thermodynamic_variables.append('surface_index')
+        if self.maps_per_surface():
+            return
+        names = list(self.descriptor_names)
         i = names.index(self.surface_descriptor)
         n = len(self.surface_names)
-        if n < 1:
-            raise ValueError('No surface_names given.')
         if getattr(self, 'descriptor_ranges', None):
             ranges = [list(r) if r is not None else None
                       for r in self.descriptor_ranges]
@@ -144,16 +155,25 @@ class MultiSurfaceThermodynamicScaler(ThermodynamicScaler):
                       ' (one point per surface).')
             resolution[i] = n
             self.resolution = resolution
-        if 'surface_index' not in self.thermodynamic_variables:
-            self.thermodynamic_variables.append('surface_index')
 
     def _set_surface(self, descriptors):
-        """Set surface_index from the surface descriptor of a point."""
+        """Set surface_index from the surface descriptor of a point, or,
+        without a 'surface' descriptor, check the one set by
+        ReactionModel.run for the surface being mapped."""
         names = list(self.descriptor_names)
         if self.surface_descriptor not in names:
-            raise ValueError(
-                "MultiSurfaceThermodynamicScaler needs 'surface' in "
-                "descriptor_names.")
+            index = self.surface_index
+            if index is None:
+                raise ValueError(
+                    'No surface selected: without a \'surface\' descriptor, '
+                    'ReactionModel.run maps each surface in turn (or set '
+                    'surface_index).')
+            index = int(index)
+            if not 0 <= index < len(self.surface_names):
+                raise ValueError('surface_index ' + str(index) + ' is not the '
+                                 'index of one of the surfaces ' +
+                                 str(list(self.surface_names)) + '.')
+            return index
         value = float(descriptors[names.index(self.surface_descriptor)])
         index = int(round(value))
         if abs(value - index) > 1e-6 or not 0 <= index < len(self.surface_names):
@@ -188,6 +208,8 @@ class MultiSurfaceThermodynamicScaler(ThermodynamicScaler):
         """All descriptors except 'surface'."""
         self._set_surface(descriptors)
         names = list(self.descriptor_names)
+        if self.surface_descriptor not in names:
+            return names, list(descriptors)
         i = names.index(self.surface_descriptor)
         values = list(descriptors)
         return names[:i] + names[i + 1:], values[:i] + values[i + 1:]

@@ -255,6 +255,17 @@ class ReactionModel:
                     'Invalid adsorbate_interaction_model specified.')
         self.compatibility_check()
 
+        # MultiSurfaceThermodynamicScaler without a 'surface' descriptor:
+        # one full map for each surface
+        per_surface = getattr(self.scaler, 'maps_per_surface', None)
+        if callable(per_surface) and per_surface():
+            self._run_surface_maps()
+        else:
+            self._run_map()
+
+    def _run_map(self):
+        """Solve the model unless it is already solved, then save the
+        results in data_file and the log file."""
         # Determine whether or not to (re-)solve model.
         has_all = True
         for v in self.output_variables:
@@ -327,22 +338,124 @@ class ReactionModel:
             # This construction means that self.stdout will only be set
             # for models which have been re-loaded.
             self._solved = self._token()
-            if hasattr(self,'log_file'):
-                logfile = self.log_file
-            else:
-                name, suffix = self.setup_file.rsplit('.', 1)
-                if suffix != 'log':
-                    suffix = 'log'
-                else:
-                    suffix = 'out'
-                logfile = '.'.join([name,suffix])
-
-            f = open(logfile,'w')
+            f = open(self._log_file_name(),'w')
             f.write(log_txt)
             f.close()
 
             if getattr(self,'create_standalone',None):
                 self.make_standalone()
+
+    def _log_file_name(self):
+        """log_file if set, otherwise the setup file name with .log (or
+        .out for a setup file that is itself a log file)."""
+        if hasattr(self,'log_file'):
+            return self.log_file
+        name, suffix = self.setup_file.rsplit('.', 1)
+        if suffix != 'log':
+            suffix = 'log'
+        else:
+            suffix = 'out'
+        return '.'.join([name,suffix])
+
+    @staticmethod
+    def _surface_file_name(path, surface):
+        """path with the surface name before the extension, e.g.
+        data.pkl -> data_Pt.pkl."""
+        root, ext = os.path.splitext(path)
+        safe = re.sub(r'[^A-Za-z0-9_.-]', '_', str(surface))
+        return root + '_' + safe + ext
+
+    def _output_map_names(self):
+        names = [v + '_map' for v in self.output_variables]
+        if self.use_numbers_solver and 'numbers_map' not in names:
+            names.append('numbers_map')
+        return names
+
+    def _run_surface_maps(self):
+        """Run the full descriptor map once for each surface
+        (MultiSurfaceThermodynamicScaler without a 'surface' descriptor).
+
+        Each surface is solved like a single-surface model, with its own
+        data and log files (data.pkl -> data_Pt.pkl, ...) and starting from
+        its own earlier results, if any, never from another surface's. The
+        maps of all surfaces are collected in surface_maps, also saved in
+        data_file; select_surface(name) puts one surface's maps into the
+        usual coverage_map, rate_map, ... attributes, which are left empty
+        after the run."""
+        map_names = self._output_map_names()
+        surface_maps = dict(getattr(self, 'surface_maps', None) or {})
+        # keep surface_maps out of the per-surface data files and tokens
+        self.__dict__.pop('surface_maps', None)
+        solved = dict(getattr(self, '_surface_solved', None) or {})
+        base_data_file = self.data_file
+        base_log_file = self._log_file_name()
+        had_log_file = 'log_file' in self.__dict__
+        log_lines = list(self._log_lines)
+        try:
+            for index, surface in enumerate(self.surface_names):
+                self.surface_index = index
+                self.data_file = self._surface_file_name(base_data_file, surface)
+                self.log_file = self._surface_file_name(base_log_file, surface)
+                maps = surface_maps.get(surface)
+                if maps is None:
+                    maps = self._read_maps(self.data_file, map_names)
+                for name in map_names:
+                    setattr(self, name, maps.get(name))
+                for v in self.output_variables:
+                    # the mapper's per-point results of the previous surface
+                    self.__dict__.pop('_' + v + '_temp', None)
+                self._solved = solved.get(surface)
+                self._log_lines = []
+                self._run_map()
+                solved[surface] = self._solved
+                log_lines += self._log_lines
+                surface_maps[surface] = dict(
+                        (name, getattr(self, name, None)) for name in map_names)
+        finally:
+            self.data_file = base_data_file
+            if had_log_file:
+                self.log_file = base_log_file
+            else:
+                self.__dict__.pop('log_file', None)
+            self._log_lines = log_lines
+            self.surface_index = None
+        self._surface_solved = solved
+        self._solved = None
+        for name in map_names:
+            setattr(self, name, None)
+        self.surface_maps = surface_maps
+        catmap.pickle.dump({'surface_maps': surface_maps},
+                           open(base_data_file, 'wb', 2))
+
+    @staticmethod
+    def _read_maps(data_file, map_names):
+        """The output maps saved in data_file, if it exists."""
+        if not os.path.exists(data_file):
+            return {}
+        with open(data_file, 'rb') as f:
+            data = catmap.pickle.load(f)
+        return dict((k, data[k]) for k in map_names if k in data)
+
+    def select_surface(self, surface):
+        """Put the maps of one surface of a per-surface run
+        (MultiSurfaceThermodynamicScaler without a 'surface' descriptor)
+        into the usual coverage_map, rate_map, ... attributes, e.g. for
+        plotting with the analysis classes.
+
+        :param surface: Surface name (from surface_names) or its index.
+        """
+        surface_maps = getattr(self, 'surface_maps', None)
+        if not surface_maps:
+            raise ValueError('No per-surface maps; run a model with '
+                             'MultiSurfaceThermodynamicScaler and no '
+                             "'surface' descriptor first.")
+        if isinstance(surface, int) and surface not in surface_maps:
+            surface = list(self.surface_names)[surface]
+        if surface not in surface_maps:
+            raise ValueError('No maps for surface ' + repr(surface) +
+                             '; the surfaces are ' + str(list(surface_maps)) + '.')
+        for name, mapp in surface_maps[surface].items():
+            setattr(self, name, mapp)
     def descriptor_space_analysis(self):
         """
         Use mapper to create map/volcano-plot of rates/coverages.

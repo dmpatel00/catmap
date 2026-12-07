@@ -32,6 +32,11 @@ class VectorMap(MapPlot, ReactionModelWrapper):
         """
         mapp = getattr(self, self.plot_variable+'_map')
         if not mapp:
+            if getattr(self, 'surface_maps', None):
+                raise AttributeError(
+                    'No output found for ' + self.plot_variable + '; this '
+                    'model has one map per surface: call '
+                    'model.select_surface(name) first.')
             raise AttributeError('No output found for ' + self.plot_variable)
         pts,datas = list(zip(*mapp))
         # stupid hack for 1d plotting: if resolution in the y-direction is 1, make pts
