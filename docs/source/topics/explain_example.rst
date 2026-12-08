@@ -232,25 +232,41 @@ corrections and this path:
 
 .. code:: text
 
-      step  state                                      E         G     G - E
-            H2O_g + ele_g + s                      0.000     0.000    +0.000
-      0     [TS] H2O-ele_s                         0.300     0.100    -0.200
-      0     H_s + OH_g                            -0.340    -0.716    -0.376
-      0     [TS] H2O-ele_s                        -0.040    -0.616    -0.576
-      0     H_s + OH_g                            -0.680    -1.432    -0.752
-      1     H2_g + s + s                           0.000    -0.452    -0.452
+      step  state                                      E        G0         G    G - G0
+            H2O_g + ele_g + s                      0.000     0.000     0.000    +0.000
+      0     [TS] H2O-ele_s                         0.300     0.100     0.345    +0.245
+      0     H_s + OH_g                            -0.340    -0.716    -0.226    +0.490
+      0     [TS] H2O-ele_s                        -0.040    -0.616     0.120    +0.736
+      0     H_s + OH_g                            -0.680    -1.432    -0.451    +0.981
+      1     H2_g + s + s                           0.000    -0.452    -0.452    +0.000
+      * E: electronic (formation) energies; G: free energies in the rate expressions, with adsorbate interactions at the steady-state coverages (theta(H_s) = 0.4952); G0: the same without interactions. Gases at 1 bar.
 
 .. figure:: ../_static/explain_gc_interactions.png
    :width: 100%
 
-   Left: the correction to each free energy at -1.0 V; all of it comes
-   from the electrochemical stages here. Right: electronic (E, dashed) and
-   free (G, solid) energies along the mechanism.
+   Left: the correction to each free energy at -1.0 V: the electrochemical
+   stages, and for H_s and the transition state the interactions at the
+   solved coverage (theta = 0.50). Right: free energy with interactions
+   (G, solid), without them (G0, dotted) and electronic energy (E,
+   dashed) along the mechanism.
 
-The path uses the free energies without interactions, so it shows what
-the potential does to each state: every Volmer step is 0.376 eV more
-downhill in G than in E, and the H2 formed ends 0.452 eV below its
-electronic energy: the two electrons consumed at -1.0 V contribute
--2 x 1.000 eV and the two hydroxide ions formed at pH 13.0 contribute
-+2 x 0.774 eV. How the interactions change the barriers at the
-solved coverages is in the rates report above.
+For a model with interactions, G on the path includes them at the
+steady-state coverage, as the rate expressions do, so every barrier on
+the path is the G_af of the rates report: the Volmer barrier is
+0.345 eV. G0 is the same path without interactions, and G - G0 is what
+the interactions add: +0.490 eV for each H atom on the surface and half
+as much for the transition state. In the mean-field model both H atoms
+feel the repulsion of the same coverage, so after the second Volmer step
+the interactions add 2 x 0.490 = 0.981 eV. The Tafel step releases them
+again: H2 ends at -0.452 eV with or without interactions, because no
+adsorbate is left.
+
+Without interactions (G0), every Volmer step is 0.376 eV more downhill
+than in E, and the H2 formed ends 0.452 eV below its electronic energy:
+the two electrons consumed at -1.0 V contribute -2 x 1.000 eV and the two
+hydroxide ions formed at pH 13.0 contribute +2 x 0.774 eV.
+
+``--no-interactions`` leaves the interactions out of the path and the
+plot. ``--shift`` and ``--resolve`` work here as for the rates: with
+``--shift=H_s=0.1 --resolve`` the path shows the lower Volmer barrier of
+0.298 eV at the new coverage.

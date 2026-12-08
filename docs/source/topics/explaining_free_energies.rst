@@ -207,9 +207,21 @@ The steps come from ``mechanism``: the name of an entry of
 step run in reverse, e.g. ``[1, 1, 2, 3, 3]``). By default it is the
 model's first mechanism, or all steps in order. G is what the model uses,
 including the transition-state cap ``max(G_IS, G_TS, G_FS)``; E has no
-corrections. Neither includes gas pressures or adsorbate interactions.
-In the text report, step numbers are 0-based as in the other reports and
-an ``r`` marks a reverse step.
+corrections. Gas pressures are not included. In the text report, step
+numbers are 0-based as in the other reports and an ``r`` marks a reverse
+step.
+
+For models with adsorbate-adsorbate interactions, both plots include
+them by default, at the steady-state coverages of the point:
+``plot_corrections`` adds an ``interactions`` bar to each adsorbate and
+transition state (and gives the coverage next to the name), and on the
+energy path G is the free energy of the rate expressions, so every
+barrier on the path is the G_af of ``explain_rates``. The path without
+interactions is given as ``G0`` and drawn as a dotted line. Pass
+``interactions=False`` to leave them out. Both functions also take the
+what-if options of ``explain_rates`` (``energy_shifts``, ``coverages``,
+``resolve``). :doc:`explain_example` shows this for a model with
+grand-canonical potentials and interactions.
 
 Working with the results
 ------------------------

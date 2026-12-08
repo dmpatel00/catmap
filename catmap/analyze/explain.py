@@ -120,6 +120,11 @@ def _simple_value(v, depth=0):
         return None
 
 
+def _z(x, digits=3):
+    """x, with values that print as zero made +0.0 (no '-0.000')."""
+    return 0.0 if abs(x) < 0.5 * 10 ** -digits else x
+
+
 def _as_float(v):
     """Integers (also inside lists and dicts) as floats; other values as
     they are."""
@@ -691,8 +696,11 @@ class PathLevel:
     step: int         # 0-based step leading to this level (None at start)
     reverse: bool
     E: float          # electronic energy relative to the start (eV)
-    G: float          # free energy relative to the start (eV)
+    G: float          # free energy relative to the start (eV), with
+                      # adsorbate interactions when the path includes them
     capped: bool = False   # G_TS raised to max(G_IS, G_FS) by the model
+    G0: float = None  # free energy without interactions (only when G
+                      # includes them)
 
 
 @dataclass
@@ -705,28 +713,46 @@ class EnergyPath:
     steps: list       # as given, 1-based and negative for reverse steps
     levels: list      # PathLevel
     notes: list = field(default_factory=list)
+    interactions: bool = False   # G includes adsorbate interactions
+    coverages: dict = field(default_factory=dict)   # used for them
 
     def as_rows(self):
-        return [dict(level=i, label=l.label, kind=l.kind, step=l.step,
-                     reverse=l.reverse, E=l.E, G=l.G, correction=l.G - l.E,
-                     capped=l.capped)
-                for i, l in enumerate(self.levels)]
+        rows = []
+        for i, l in enumerate(self.levels):
+            row = dict(level=i, label=l.label, kind=l.kind, step=l.step,
+                       reverse=l.reverse, E=l.E, G=l.G,
+                       correction=l.G - l.E, capped=l.capped)
+            if self.interactions:
+                row['G0'] = l.G0
+                row['interactions'] = l.G - l.G0
+            rows.append(row)
+        return rows
 
     def __str__(self):
         point = ', '.join('%s = %s' % (n, _fmt(v))
                           for n, v in zip(self.descriptor_names,
                                           self.descriptors))
         lines = ['Energy path %s at %s   (T = %s K, eV relative to the '
-                 'start)' % (self.name, point, _fmt(self.temperature)),
-                 '', '  %-5s %-34s %9s %9s %9s'
-                 % ('step', 'state', 'E', 'G', 'G - E')]
+                 'start)' % (self.name, point, _fmt(self.temperature)), '']
+        if self.interactions:
+            lines.append('  %-5s %-34s %9s %9s %9s %9s'
+                         % ('step', 'state', 'E', 'G0', 'G', 'G - G0'))
+        else:
+            lines.append('  %-5s %-34s %9s %9s %9s'
+                         % ('step', 'state', 'E', 'G', 'G - E'))
         for l in self.levels:
             step = '' if l.step is None else '%d%s' % (
                 l.step, 'r' if l.reverse else '')
             label = ('[TS] ' if l.kind == 'TS' else '') + l.label
-            lines.append('  %-5s %-34s %9.3f %9.3f %+9.3f%s'
-                         % (step, label, l.E, l.G, l.G - l.E,
-                            '   ! G_TS capped' if l.capped else ''))
+            flag = '   ! G_TS capped' if l.capped else ''
+            if self.interactions:
+                lines.append('  %-5s %-34s %9.3f %9.3f %9.3f %+9.3f%s'
+                             % (step, label, _z(l.E), _z(l.G0), _z(l.G),
+                                _z(l.G - l.G0), flag))
+            else:
+                lines.append('  %-5s %-34s %9.3f %9.3f %+9.3f%s'
+                             % (step, label, _z(l.E), _z(l.G),
+                                _z(l.G - l.E), flag))
         lines += ['  * ' + n for n in self.notes]
         return '\n'.join(lines)
 
@@ -1575,7 +1601,38 @@ class ModelExplainer:
         return out
 
     # ------------------------------------------------------ energy path
-    def energy_path(self, descriptors, mechanism=None):
+    def _has_interactions(self):
+        return self.model.adsorbate_interaction_model not in (None, 'ideal')
+
+    def _rate_free_energies(self, descriptors, interactions, what_if):
+        """Free energies at a point for the path and correction plots.
+
+        Returns (G, G0, rates): G the free energies to use, G0 the same
+        without adsorbate interactions when G includes them (else None),
+        and the RateAnalysis they came from (None when not needed, i.e.
+        without interactions and what-if options, where the scaler's free
+        energies are used and no steady state is needed).
+        """
+        if interactions is None:
+            interactions = self._has_interactions()
+        elif interactions and not self._has_interactions():
+            interactions = False   # nothing to add
+        if not interactions and not what_if:
+            G = dict(self.model.scaler.get_free_energies(descriptors))
+            return G, None, None
+        rates = self.explain_rates(descriptors, **what_if)
+        # electronic energies of this point for the caller (re-solving can
+        # evaluate the model elsewhere)
+        self.model.scaler.get_free_energies(descriptors)
+        G0 = {s['name']: (s['G'] if s['G0'] is None else s['G0'])
+              for s in rates.species}
+        if not interactions:
+            return G0, None, rates
+        G = {s['name']: s['G'] for s in rates.species}
+        return G, G0, rates
+
+    def energy_path(self, descriptors, mechanism=None, interactions=None,
+                    **what_if):
         """Electronic and free energies along a sequence of steps.
 
         :param descriptors: Point in descriptor space.
@@ -1583,10 +1640,17 @@ class ModelExplainer:
             a list of steps in the same form (1-based, negative for a step
             run in reverse). Default: the first mechanism of the model, or
             all steps in order.
+        :param interactions: Include adsorbate-adsorbate interactions at
+            the steady-state coverages in G, as in the rate expressions, so
+            that every barrier on the path is the G_af of ``explain_rates``.
+            Default: True for models with interactions. The free energies
+            without interactions are then given as ``G0``. Needs the point
+            to be solved (or ``coverages=...``).
+        :param what_if: ``energy_shifts``, ``coverages``,
+            ``rxn_parameters`` or ``resolve``, as for ``explain_rates``.
         :returns: ``EnergyPath``. ``G`` follows the model, including the
             transition-state cap; ``E`` is the electronic energy without
-            any correction. Neither includes pressures or adsorbate
-            interactions.
+            any correction. Gas pressures are not included.
         """
         self._ensure_ready()
         model = self.model
@@ -1613,14 +1677,22 @@ class ModelExplainer:
             if not isinstance(st, (int,)) or st == 0 or abs(st) > n:
                 raise ValueError('Steps are 1-based (negative for reverse) '
                                  'and between 1 and %d, got %r' % (n, st))
-        G = dict(model.scaler.get_free_energies(descriptors))
+        G, G0, rates = self._rate_free_energies(descriptors, interactions,
+                                                what_if)
         E = dict(model._electronic_energy_dict)
 
         def energy(state, d):
             return float(model.get_state_energy(state, d)) if state else None
 
+        def top(g_is, g_ts, g_fs):
+            # the model's transition-state cap
+            return max(g_is, g_fs, g_ts) if g_ts is not None else None
+
+        tracks = {'E': E, 'G': G}
+        if G0 is not None:
+            tracks['G0'] = G0
         levels = []
-        e = g = 0.0
+        level = {k: 0.0 for k in tracks}
         for k, st in enumerate(steps):
             i, reverse = abs(st) - 1, st < 0
             rxn = model.elementary_rxns[i]
@@ -1630,23 +1702,45 @@ class ModelExplainer:
                 IS, FS = FS, IS
             if k == 0:
                 levels.append(PathLevel(' + '.join(IS), 'state', None,
-                                        False, 0.0, 0.0))
-            e_is, e_fs, e_ts = (energy(IS, E), energy(FS, E),
-                                energy(TS, E))
-            g_is, g_fs, g_ts = (energy(IS, G), energy(FS, G),
-                                energy(TS, G))
+                                        False, 0.0, 0.0,
+                                        G0=0.0 if G0 is not None else None))
+            ts_level, fs_level = {}, {}
+            capped = False
+            for key, d in tracks.items():
+                g_is, g_fs, g_ts = energy(IS, d), energy(FS, d), \
+                    energy(TS, d)
+                if TS:
+                    # the electronic energy is shown as it is, uncapped
+                    g_top = g_ts if key == 'E' else top(g_is, g_ts, g_fs)
+                    ts_level[key] = level[key] + g_top - g_is
+                    if key == 'G':
+                        capped = g_ts < g_top - 1e-12
+                level[key] += g_fs - g_is
+                fs_level[key] = level[key]
             if TS:
-                g_top = max(g_is, g_fs, g_ts)
                 levels.append(PathLevel(
-                    ' + '.join(TS), 'TS', i, reverse, e + e_ts - e_is,
-                    g + g_top - g_is, capped=g_ts < g_top - 1e-12))
-            e += e_fs - e_is
-            g += g_fs - g_is
+                    ' + '.join(TS), 'TS', i, reverse, ts_level['E'],
+                    ts_level['G'], capped=capped, G0=ts_level.get('G0')))
             levels.append(PathLevel(' + '.join(FS), 'state', i, reverse,
-                                    e, g))
-        notes = ['E: electronic (formation) energies; G: free energies with '
-                 'all corrections (gases at 1 bar, no adsorbate '
-                 'interactions)']
+                                    fs_level['E'], fs_level['G'],
+                                    G0=fs_level.get('G0')))
+        coverages = {}
+        if G0 is not None:
+            coverages = {s['name']: s['coverage'] for s in rates.species
+                         if s['kind'] == 'adsorbate'}
+            notes = ['E: electronic (formation) energies; G: free energies '
+                     'in the rate expressions, with adsorbate interactions '
+                     'at the steady-state coverages (%s); G0: the same '
+                     'without interactions. Gases at 1 bar.'
+                     % ', '.join('theta(%s) = %s' % (sp, _fmt(c))
+                                 for sp, c in coverages.items())]
+        else:
+            notes = ['E: electronic (formation) energies; G: free energies '
+                     'with all corrections (gases at 1 bar%s)'
+                     % (', no adsorbate interactions'
+                        if self._has_interactions() else '')]
+        if rates is not None and rates.notes:
+            notes += ['what-if: ' + n for n in rates.notes]
         if any(l.capped for l in levels):
             notes.append('capped: the transition state lies below its '
                          'initial or final state, so the model raises it '
@@ -1654,29 +1748,39 @@ class ModelExplainer:
         return EnergyPath(descriptors=descriptors,
                           descriptor_names=list(model.descriptor_names),
                           temperature=float(model.temperature), name=name,
-                          steps=steps, levels=levels, notes=notes)
+                          steps=steps, levels=levels, notes=notes,
+                          interactions=G0 is not None, coverages=coverages)
 
     def plot_energy_path(self, descriptors, mechanism=None, ax=None,
-                         labels=True):
+                         labels=True, interactions=None, **what_if):
         """Plot electronic (E) and free (G) energies along a mechanism.
 
-        The gap between the two lines at each level is the sum of all
-        thermodynamic corrections there. See ``energy_path`` for the
-        arguments. Returns the matplotlib axes.
+        For models with interactions G includes them at the steady-state
+        coverages, and the free energy without them is drawn as a thin
+        line, so the gap between the two is what the interactions add.
+        The gap between E and G is the sum of all corrections. See
+        ``energy_path`` for the arguments. Returns the matplotlib axes.
         """
         import numpy as np
         import matplotlib.pyplot as plt
         from .style import get_colors, style_context
-        path = self.energy_path(descriptors, mechanism)
+        path = self.energy_path(descriptors, mechanism,
+                                interactions=interactions, **what_if)
         with style_context('default'):
             if ax is None:
                 fig, ax = plt.subplots(figsize=(7, 4))
             color_G, color_E = get_colors(4)[3], '#777777'
             states = [l for l in path.levels if l.kind == 'state']
-            for key, color, ls, label in (('G', color_G, '-', 'G (free '
-                                           'energy)'),
-                                          ('E', color_E, '--',
-                                           'E (electronic energy)')):
+            # key, color, line style of the bars, line width, label
+            tracks = [('G', color_G, '-', 2.5,
+                       'G (with interactions)' if path.interactions
+                       else 'G (free energy)')]
+            if path.interactions:
+                tracks.append(('G0', color_G, ':', 1.5,
+                               'G without interactions'))
+            tracks.append(('E', color_E, '--', 2.5, 'E (electronic energy)'))
+            for key, color, ls, lw, label in tracks:
+                curve_ls = '-' if ls == '-' else ls
                 x0 = 0
                 first = True
                 prev = None
@@ -1697,15 +1801,15 @@ class ModelExplainer:
                                 t < 0.5,
                                 y0 + (yt - y0) * (1 - (1 - 2 * t) ** 2),
                                 y + (yt - y) * (1 - (2 * t - 1) ** 2))
-                            ax.plot(xs, ys, color=color, ls=ls, lw=1.2)
+                            ax.plot(xs, ys, color=color, ls=curve_ls,
+                                    lw=1.2 if key != 'G0' else 1.0)
                             if pending_ts.capped and key == 'G':
                                 ax.plot(xs[15], yt, 'x', color=color)
                         else:
                             ax.plot([xs[0], xs[-1]], [y0, y], color=color,
                                     ls=':', lw=1)
                     ax.plot([x0 - 0.35, x0 + 0.35], [y, y], color=color,
-                            ls=ls if key == 'E' else '-', lw=2.5,
-                            label=label if first else None)
+                            ls=ls, lw=lw, label=label if first else None)
                     first = False
                     prev, pending_ts = l, None
                     x0 += 1
@@ -1723,18 +1827,30 @@ class ModelExplainer:
             ax.figure.tight_layout()
         return ax
 
-    def plot_corrections(self, descriptors, species=None, ax=None):
+    def plot_corrections(self, descriptors, species=None, ax=None,
+                         interactions=None, **what_if):
         """Plot what each correction adds to every free energy.
 
         One row per species (its electronic energy E is given next to the
         name): every correction term is a bar colored by its category,
         positive terms stacked to the right of 0 and negative terms to the
-        left, and the diamond marks the total correction, G - E. Superseded terms are left out, as in
-        ``explain_corrections``.
+        left, and the diamond marks the total, G - E. Superseded terms are
+        left out, as in ``explain_corrections``.
+
+        For models with interactions, the interaction energy of each
+        adsorbate and transition state at the steady-state coverages is
+        added as an ``interactions`` bar (its coverage is given next to the
+        name), so G is the free energy in the rate expressions. An
+        ``energy_shifts`` what-if adds a ``what-if shift`` bar.
 
         :param descriptors: Point in descriptor space.
         :param species: Names to show (default: every species the model
             uses, without sites).
+        :param interactions: Include the interactions (default: True for
+            models with interactions). Needs the point to be solved (or
+            ``coverages=...``).
+        :param what_if: ``energy_shifts``, ``coverages``,
+            ``rxn_parameters`` or ``resolve``, as for ``explain_rates``.
         :returns: the matplotlib axes.
         """
         import matplotlib.pyplot as plt
@@ -1742,19 +1858,37 @@ class ModelExplainer:
         from matplotlib.lines import Line2D
         from .style import get_colors, style_context
         analysis = self.explain_corrections(descriptors)
+        G, G0, rates = self._rate_free_energies(
+            [float(x) for x in descriptors], interactions, what_if)
         if species is None:
             rows = [s for s in analysis.species
                     if s.G is not None and s.kind != 'site']
         else:
             rows = [analysis.get(name) for name in species]
+        coverage = {}
+        if rates is not None:
+            coverage = {s['name']: s['coverage'] for s in rates.species
+                        if s['kind'] == 'adsorbate'}
+        # bars of each row: (category, eV), in the order applied
+        bars = {}
+        for s in rows:
+            terms = [(t.category, t.value) for t in s.terms
+                     if not t.superseded and t.value]
+            if rates is not None and s.name in G:
+                base = (G0 if G0 is not None else G)[s.name]
+                if abs(base - s.G) > 1e-9:
+                    terms.append(('what-if shift', base - s.G))
+                if G0 is not None and abs(G[s.name] - base) > 1e-9:
+                    terms.append(('interactions', G[s.name] - base))
+            bars[s.name] = terms
         categories = []    # only those that draw a bar
         for s in rows:
-            for t in s.terms:
-                if not t.superseded and t.value and \
-                        t.category not in categories:
-                    categories.append(t.category)
+            for c, _ in bars[s.name]:
+                if c not in categories:
+                    categories.append(c)
         # the same color for a category in every plot
-        fixed = ['gas', 'adsorbate', 'electrochemical', 'pressure', 'other']
+        fixed = ['gas', 'adsorbate', 'electrochemical', 'pressure', 'other',
+                 'interactions', 'what-if shift']
         palette = get_colors(len(fixed) + len(categories))
         extra = [c for c in categories if c not in fixed]
         colors = {c: palette[fixed.index(c)] if c in fixed
@@ -1767,32 +1901,35 @@ class ModelExplainer:
                 # positive terms stack to the right of 0, negative ones to
                 # the left, so that none hides another
                 right = left = 0.0
-                for t in s.terms:
-                    if t.superseded or not t.value:
-                        continue
-                    start = right if t.value > 0 else left
-                    ax.barh(y, t.value, left=start, height=0.6,
-                            color=colors[t.category], edgecolor='white',
-                            linewidth=0.5)
-                    if t.value > 0:
-                        right += t.value
+                for c, v in bars[s.name]:
+                    start = right if v > 0 else left
+                    ax.barh(y, v, left=start, height=0.6, color=colors[c],
+                            edgecolor='white', linewidth=0.5)
+                    if v > 0:
+                        right += v
                     else:
-                        left += t.value
-                ax.plot([s.correction], [y], 'D', color='k', ms=4,
-                        mfc='white')
+                        left += v
+                total = sum(v for _, v in bars[s.name])
+                ax.plot([total], [y], 'D', color='k', ms=4, mfc='white')
             ax.axvline(0, color='k', lw=0.8)
             ax.use_sticky_edges = False
             ax.margins(x=0.05)
             ax.set_yticks(range(len(rows)))
-            ax.set_yticklabels(['%s  (E = %.2f)' % (s.name, s.E)
-                                for s in rows], fontsize='small')
+            labels = []
+            for s in rows:
+                text = '%s  (E = %.2f' % (s.name, s.E)
+                if G0 is not None and s.name in coverage:
+                    text += ', theta = %.2f' % coverage[s.name]
+                labels.append(text + ')')
+            ax.set_yticklabels(labels, fontsize='small')
             ax.invert_yaxis()
             ax.set_xlabel('correction to E (eV)')
             point = ', '.join('%s = %s' % (n, _fmt(v)) for n, v in
                               zip(analysis.descriptor_names,
                                   analysis.descriptors))
-            ax.set_title('G = E + corrections at %s' % point,
-                         fontsize='medium')
+            ax.set_title('G = E + corrections%s at %s'
+                         % (' + interactions' if G0 is not None else '',
+                            point), fontsize='medium')
             handles = [Patch(color=colors[c], label=c) for c in categories]
             handles.append(Line2D([], [], marker='D', ls='', color='k',
                                   ms=4, mfc='white', label='G - E'))
