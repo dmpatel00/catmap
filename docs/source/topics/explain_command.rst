@@ -57,13 +57,18 @@ Options
 ``--plot=FILE``
     Save the correction and energy-path plots at ``--point`` to FILE.
 
+``--no-interactions``
+    With ``--path`` or ``--plot``: leave out adsorbate-adsorbate
+    interactions, which are included at the steady-state coverages by
+    default for models that have them.
+
 ``--gas=NAME``
     With ``--tof``, only this gas. Repeat for several gases.
 
 ``--shift=SPECIES=EV``
     Shift the free energy of an adsorbate or transition state, e.g.
     ``--shift=O-CO_s=-0.2``. Repeat for several species. Applies to
-    ``--rates`` and ``--tof``.
+    ``--rates``, ``--tof``, ``--path`` and ``--plot``.
 
 ``--resolve``
     With ``--shift``, solve the steady-state coverages for the shifted

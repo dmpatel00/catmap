@@ -26,8 +26,12 @@ usage['explain'] = """catmap explain <log-or-mkm-file> --point=X,Y [options]
       --mechanism=M   with --path/--plot: a name from rxn_mechanisms or
                       1-based steps, e.g. 1,1,2,3,3 (default: the first)
       --plot=FILE     save plots of the corrections and the energy path
+      --no-interactions   with --path/--plot: leave out adsorbate
+                      interactions (included by default when the model
+                      has them)
       --gas=NAME      with --tof, only this gas (repeatable)
-      --shift=SPECIES=EV   shift a free energy (repeatable)
+      --shift=SPECIES=EV   shift a free energy (repeatable; also for
+                      --path and --plot)
       --resolve       re-solve the coverages for shifted energies
       --verbose       show the solver output
     Without a section option, --summary, --equations, --corrections,
@@ -51,6 +55,8 @@ def get_options(args=None, get_parser=False):
     for flag in ['summary', 'equations', 'corrections', 'rates', 'tof',
                  'path', 'resolve', 'verbose']:
         parser.add_option('--' + flag, action='store_true', default=False)
+    parser.add_option('--no-interactions', dest='no_interactions',
+                      action='store_true', default=False)
     parser.add_option('--gas', action='append', default=[])
     parser.add_option('--shift', action='append', default=[],
                       help='SPECIES=EV, e.g. O-CO_s=-0.2')
@@ -170,6 +176,7 @@ def explain(setup_file, options, parser):
             sep = ''
         if not sep or not name:
             parser.error('--shift must be SPECIES=EV, e.g. O-CO_s=-0.2')
+    interactions = False if options.no_interactions else None
     what_if = {}
     if shifts:
         what_if['energy_shifts'] = shifts
@@ -204,14 +211,17 @@ def explain(setup_file, options, parser):
             sections.append(str(explainer.explain_tof(
                 point, gases=options.gas or None, **what_if)))
         if 'path' in parts:
-            sections.append(str(explainer.energy_path(point, mechanism)))
+            sections.append(str(explainer.energy_path(
+                point, mechanism, interactions=interactions, **what_if)))
         if options.plot:
             import matplotlib
             matplotlib.use('Agg')
             import matplotlib.pyplot as plt
             fig, axes = plt.subplots(1, 2, figsize=(14, 5.5))
-            explainer.plot_corrections(point, ax=axes[0])
-            explainer.plot_energy_path(point, mechanism, ax=axes[1])
+            explainer.plot_corrections(point, ax=axes[0],
+                                       interactions=interactions, **what_if)
+            explainer.plot_energy_path(point, mechanism, ax=axes[1],
+                                       interactions=interactions, **what_if)
             fig.tight_layout()
             fig.savefig(options.plot, dpi=150)
             plt.close(fig)

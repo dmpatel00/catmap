@@ -706,20 +706,29 @@ def test_summary_marks_descriptor_settings(tmp_path):
     assert '  temperature      descriptor' in str(summary)
 
 
-def test_docs_example_gc_interactions(tmp_path):
-    """The numbers on docs/source/topics/explain_example.rst come from
-    tutorials/explaining_models; keep them in step."""
+@pytest.fixture(scope='module')
+def gc_work(tmp_path_factory):
+    """The grand-canonical HER model with interactions of
+    tutorials/explaining_models, run once: (directory, model)."""
+    work = tmp_path_factory.mktemp('gc')
     src = TUTORIALS / 'explaining_models'
     for f in ['alkaline_HER_gc.mkm', 'input.txt']:
-        shutil.copy(src / f, tmp_path)
+        shutil.copy(src / f, work)
     cwd = os.getcwd()
-    os.chdir(tmp_path)
+    os.chdir(work)
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             m = ReactionModel(setup_file='alkaline_HER_gc.mkm')
             m.run()
     finally:
         os.chdir(cwd)
+    return work, m
+
+
+def test_docs_example_gc_interactions(gc_work):
+    """The numbers on docs/source/topics/explain_example.rst come from
+    tutorials/explaining_models; keep them in step."""
+    m = gc_work[1]
     explainer = ModelExplainer(m)
     point = [-1.0, 300.0]
     corrections = _quiet(explainer.explain_corrections, point)
@@ -740,8 +749,10 @@ def test_docs_example_gc_interactions(tmp_path):
             '= 5.002e+06 - 794.1 = 5.001e+06 1/s',
             '= 1.533e+12 - 1.533e+12 = 2.501e+06 1/s',
             'H2_g: TOF(H2_g) = + r[1] = 2.501e+06 1/s',
-            '1     H2_g + s + s                           0.000    -0.452'
-            '    -0.452']:
+            '0     [TS] H2O-ele_s                         0.300     0.100'
+            '     0.345    +0.245',
+            '0     H_s + OH_g                            -0.680    -1.432'
+            '    -0.451    +0.981']:
         assert quoted in doc, quoted
         assert any(quoted in str(r) for r in
                    (corrections, rates, tof, path)), quoted
@@ -749,3 +760,106 @@ def test_docs_example_gc_interactions(tmp_path):
     shifted = _quiet(explainer.explain_rates, point,
                      energy_shifts={'H_s': 0.1}, resolve=True)
     assert '0.4477' in str(shifted) and 'G_af = 0.298 eV' in str(shifted)
+
+
+def _path_barriers(path):
+    """(step, reverse, barrier) of every TS on a path."""
+    out = []
+    for prev, level in zip(path.levels, path.levels[1:]):
+        if level.kind == 'TS':
+            out.append((level.step, level.reverse, level.G - prev.G))
+    return out
+
+
+def test_energy_path_with_interactions(gc_work):
+    m = gc_work[1]
+    explainer = ModelExplainer(m)
+    point = [-1.0, 300.0]
+    path = _quiet(explainer.energy_path, point, [1, 1, 2])
+    assert path.interactions     # default for an interaction model
+    rates = _quiet(explainer.explain_rates, point)
+    G_af = {s.index: s.G_af for s in rates.steps}
+    for step, reverse, barrier in _path_barriers(path):
+        assert not reverse
+        assert math.isclose(barrier, G_af[step], abs_tol=1e-9)
+    # G0 is the path without interactions
+    plain = _quiet(explainer.energy_path, point, [1, 1, 2],
+                   interactions=False)
+    assert not plain.interactions
+    for a, b in zip(path.levels, plain.levels):
+        assert math.isclose(a.G0, b.G, abs_tol=1e-9)
+        assert math.isclose(a.E, b.E, abs_tol=1e-12)
+    # one H_s after the first Volmer step: its interaction energy
+    H = next(s for s in rates.species if s['name'] == 'H_s')
+    assert math.isclose(path.levels[2].G - path.levels[2].G0,
+                        H['G'] - H['G0'], abs_tol=1e-9)
+    assert math.isclose(path.coverages['H_s'], H['coverage'])
+    assert 'G - G0' in str(path) and 'theta(H_s) = 0.4952' in str(path)
+    assert '-0.000' not in str(path)
+    # a what-if path has the barriers of the what-if rates
+    shifted = _quiet(explainer.energy_path, point, [1, 1, 2],
+                     energy_shifts={'H_s': 0.1}, resolve=True)
+    shifted_rates = _quiet(explainer.explain_rates, point,
+                           energy_shifts={'H_s': 0.1}, resolve=True)
+    G_af = {s.index: s.G_af for s in shifted_rates.steps}
+    for step, _, barrier in _path_barriers(shifted):
+        assert math.isclose(barrier, G_af[step], abs_tol=1e-9)
+    assert any('H_s shifted' in n for n in shifted.notes)
+
+
+def test_plot_corrections_with_interactions(gc_work):
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    m = gc_work[1]
+    explainer = ModelExplainer(m)
+    point = [-1.0, 300.0]
+    rates = _quiet(explainer.explain_rates, point)
+    G = {s['name']: s['G'] for s in rates.species}
+    analysis = explainer.explain_corrections(point)
+    ax = _quiet(explainer.plot_corrections, point)
+    rows = [s for s in analysis.species
+            if s.G is not None and s.kind != 'site']
+    labels = [t.get_text() for t in ax.get_yticklabels()]
+    assert 'H_s  (E = -0.34, theta = 0.50)' in labels
+    legend = [t.get_text() for t in ax.get_legend().get_texts()]
+    assert legend == ['electrochemical', 'interactions', 'G - E']
+    # the diamonds are at G - E with interactions
+    diamonds = [l for l in ax.get_lines() if l.get_marker() == 'D']
+    for s, d in zip(rows, diamonds):
+        assert math.isclose(d.get_xdata()[0], G[s.name] - s.E,
+                            abs_tol=1e-9), s.name
+    plt.close(ax.figure)
+    ax = _quiet(explainer.plot_corrections, point, interactions=False)
+    legend = [t.get_text() for t in ax.get_legend().get_texts()]
+    assert legend == ['electrochemical', 'G - E']
+    plt.close(ax.figure)
+    ax = _quiet(explainer.plot_corrections, point,
+                energy_shifts={'H_s': 0.1})
+    legend = [t.get_text() for t in ax.get_legend().get_texts()]
+    assert 'what-if shift' in legend
+    plt.close(ax.figure)
+    ax = _quiet(explainer.plot_energy_path, point, [1, 1, 2])
+    legend = [t.get_text() for t in ax.get_legend().get_texts()]
+    assert legend == ['G (with interactions)', 'G without interactions',
+                      'E (electronic energy)']
+    plt.close(ax.figure)
+
+
+def test_cli_path_interactions(gc_work, capsys):
+    from catmap import cli
+    cwd = os.getcwd()
+    os.chdir(gc_work[0])
+    try:
+        cli.main('explain alkaline_HER_gc.log --point=-1.0,300.0 --path '
+                 '--mechanism=1,1,2')
+        assert 'G - G0' in capsys.readouterr().out
+        cli.main('explain alkaline_HER_gc.log --point=-1.0,300.0 --path '
+                 '--mechanism=1,1,2 --no-interactions')
+        out = capsys.readouterr().out
+        assert 'G - G0' not in out and 'no adsorbate interactions' in out
+        cli.main('explain alkaline_HER_gc.log --point=-1.0,300.0 --path '
+                 '--mechanism=1,1,2 --shift=H_s=0.1 --resolve')
+        assert 'what-if: H_s shifted' in capsys.readouterr().out
+    finally:
+        os.chdir(cwd)
