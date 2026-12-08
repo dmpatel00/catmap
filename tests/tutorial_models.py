@@ -149,7 +149,12 @@ def _point_key(descriptors):
 
 def run_model(name, workdir, tier='fast'):
     """Run tutorial model `name` in `workdir` and return its results as
-    {variable: {'labels': ..., 'points': {descriptor_key: [floats]}}}.
+    {variable: {'labels': ..., 'points': {descriptor_key: [floats]}}}."""
+    return collect(build_model(name, workdir, tier))
+
+
+def build_model(name, workdir, tier='fast'):
+    """Run tutorial model `name` in `workdir` and return the model.
 
     Optional entries of the model spec:
     - mkm_vars: {name: value} assignments put at the top of the copied
@@ -157,7 +162,7 @@ def run_model(name, workdir, tier='fast'):
     - ramp: (attribute, [values]): run the model once per value, each run
       starting from the coverage map of the previous one (how models with
       strong interactions are converged, e.g. ramping interaction_strength
-      from 0 to 1). The results of the last run are returned.
+      from 0 to 1). The model of the last run is returned.
     """
     spec = MODELS[name]
     src = spec.get('root', TUTORIALS) / spec['dir']
@@ -195,7 +200,7 @@ def run_model(name, workdir, tier='fast'):
                 model.run()
     finally:
         os.chdir(cwd)
-    return collect(model)
+    return model
 
 
 def collect(model):

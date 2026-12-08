@@ -37,6 +37,9 @@ An explicit file name passed to ``make_standalone`` takes precedence over
 the ``standalone_script`` attribute. The method returns the name of the
 file it wrote.
 
+For a readable version of these equations, with species names and the
+values at a descriptor point, see :doc:`explaining_rates`.
+
 Reading the index legend
 ------------------------
 
@@ -79,6 +82,10 @@ of :doc:`Tutorial 2 <../tutorials/creating_a_microkinetic_model>`:
 
 For models with adsorbate-adsorbate interactions, the legend also states
 where the flattened interaction matrix sits in ``rxn_parameters``.
+
+The same name lists are available from Python as ``model.index_map()``,
+a dict with the keys ``surface_species``, ``theta``, ``gas``, ``site``,
+``rxn`` and ``prefactor``.
 
 What the functions contain
 --------------------------
