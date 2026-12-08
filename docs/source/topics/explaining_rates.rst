@@ -70,16 +70,16 @@ and the pressure of each gas:
 
 .. code:: text
 
-    Rates at O_s = 1, CO_s = 1.75   (T = 500 K, kB*T = 0.0431 eV)
+    Rates at O_s = 1.0, CO_s = 1.75   (T = 500.0 K, kB*T = 0.0431 eV)
     Steady state: max |dtheta/dt| = 7.951e-43 1/s, largest forward/reverse rate 2.797e+06 1/s
 
     Free energies entering the rate expressions (eV):
       CO_s             adsorbate             1.750   theta = 1.492e-05
-      O_s              adsorbate             1.000   theta = 1
+      O_s              adsorbate             1.000   theta = 1.0
       O-CO_s           transition state      3.686
       O-O_s            transition state      4.622
-      CO2_g            gas                   1.745   p = 0 bar
-      CO_g             gas                   1.923   p = 1 bar
+      CO2_g            gas                   1.745   p = 0.0 bar
+      CO_g             gas                   1.923   p = 1.0 bar
       O2_g             gas                   4.528   p = 0.3333 bar
       s                site                  0.000   theta = 2.684e-07
 
@@ -124,7 +124,7 @@ it is not, the line ends with ``-> NOT at steady state`` and the table
 shows dtheta/dt for each adsorbate. This happens for what-if calculations
 that are not re-solved (below), but it can also reveal map points where
 the solver stopped short of its ``tolerance``. For example, at
-O_s = -1, CO_s = 1.75 in the tutorial model above:
+O_s = -1.0, CO_s = 1.75 in the tutorial model above:
 
 .. code:: text
 
@@ -190,7 +190,7 @@ from the elementary rates:
 
 .. code:: text
 
-    Turnover frequencies at O_s = 1, CO_s = 1.75   (T = 500 K, 1/s per site)
+    Turnover frequencies at O_s = 1.0, CO_s = 1.75   (T = 500.0 K, 1/s per site)
     Steady state: max |dtheta/dt| = 1.474e-49 1/s, largest forward/reverse rate 2.797e+06 1/s
 
       CO2_g                 0.05701   produced
@@ -269,7 +269,7 @@ which the report states:
 
 .. code:: text
 
-    Rates at O_s = 1, CO_s = 1.75   (T = 500 K, kB*T = 0.0431 eV)
+    Rates at O_s = 1.0, CO_s = 1.75   (T = 500.0 K, kB*T = 0.0431 eV)
     What-if:
       * O-CO_s shifted by -0.200 eV
       * coverages are the steady state of the unmodified energies (not re-solved), so the rates are not at steady state

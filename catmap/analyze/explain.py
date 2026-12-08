@@ -27,6 +27,7 @@ Example::
     print(explainer.summarize())
     explainer.plot_energy_path([1.0, 1.75])
 """
+import numbers
 import re
 import warnings
 from dataclasses import dataclass, field
@@ -44,14 +45,22 @@ _FINAL_RETURN = '    return kfs, krs, dEfs, dErs'
 
 
 def _fmt(x, digits=4):
-    """Format a float or mpmath number compactly."""
+    """Format a number compactly. Integers print as integers; floats and
+    mpmath numbers always keep a decimal point (1.0, not 1)."""
+    if isinstance(x, bool):
+        return str(x)
+    if isinstance(x, numbers.Integral):
+        return str(int(x))
     try:
         import mpmath
         if isinstance(x, mpmath.mpf):
             return mpmath.nstr(x, digits)
     except ImportError:  # pragma: no cover
         pass
-    return '%.*g' % (digits, float(x))
+    text = '%.*g' % (digits, float(x))
+    if text.lstrip('-').isdigit():
+        text += '.0'
+    return text
 
 
 def _thermal_parts(value, terms, T, tol=1e-6):
@@ -81,7 +90,7 @@ def _fmt_param(v):
     if isinstance(v, (bool, str)) or v is None:
         return str(v)
     try:
-        return _fmt(float(v))
+        return _fmt(v)
     except (TypeError, ValueError):
         return str(v)
 
@@ -106,6 +115,20 @@ def _simple_value(v, depth=0):
         return float(v)    # numpy and mpmath numbers
     except (TypeError, ValueError):
         return None
+
+
+def _as_float(v):
+    """Integers (also inside lists and dicts) as floats; other values as
+    they are."""
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, numbers.Integral):
+        return float(v)
+    if isinstance(v, list):
+        return [_as_float(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _as_float(x) for k, x in v.items()}
+    return v
 
 
 def _rxn_text(rxn):
@@ -277,7 +300,7 @@ class RateAnalysis:
         for s in self.species:
             extra = ''
             if s['kind'] == 'gas':
-                extra = 'p = %s bar' % _fmt(s['pressure'])
+                extra = 'p = %s bar' % _fmt(_as_float(s['pressure']))
             elif s.get('coverage') is not None:
                 extra = 'theta = %s' % _fmt(s['coverage'])
                 if 'dtheta_dt' in s and not self.is_steady_state:
@@ -615,7 +638,7 @@ class ModelSummary:
                                       if self.setup_file else '')]
         ranges = self.descriptor_ranges or [None] * len(self.descriptor_names)
         lines.append('  descriptors      ' + ', '.join(
-            '%s %s' % (n, list(r) if r is not None else '')
+            '%s %s' % (n, _fmt_param(r) if r is not None else '')
             for n, r in zip(self.descriptor_names, ranges)).strip()
             + ('   (resolution %s)' % (self.resolution,)
                if self.resolution is not None else ''))
@@ -867,7 +890,7 @@ class ModelExplainer:
         """
         self._ensure_ready()
         model = self.model
-        descriptors = list(descriptors)
+        descriptors = [float(x) for x in descriptors]
         if resolve and coverages is not None:
             raise ValueError('resolve=True solves for the coverages; do not '
                              'pass coverages as well.')
@@ -906,7 +929,7 @@ class ModelExplainer:
                              'rates are not at steady state')
         gas_energies = list(model._gas_energies)
         site_energies = list(model._site_energies)
-        T = model.temperature
+        T = float(model.temperature)
         F = getattr(model, 'interaction_response_function', None)
         mpf, matrix, math = model._mpfloat, model._matrix, model._math
 
@@ -1098,7 +1121,7 @@ class ModelExplainer:
         """
         self._ensure_ready()
         model = self.model
-        descriptors = list(descriptors)
+        descriptors = [float(x) for x in descriptors]
         free = model.scaler.get_free_energies(descriptors)
         electronic = model._electronic_energy_dict
         corrections = model._correction_dict
@@ -1172,7 +1195,7 @@ class ModelExplainer:
                               ('beta', 'beta')):
                 value = getattr(model, attr, None)
                 if value is not None:
-                    conditions[key] = value
+                    conditions[key] = _as_float(value)
         notes = []
         if getattr(model, 'gas_thermo_mode', None) == 'ideal_gas':
             notes.append('gas free energies are at the 1 bar standard state; '
@@ -1404,9 +1427,11 @@ class ModelExplainer:
             beta['default'] = getattr(model, 'beta', None)
             per_step = (getattr(model, 'rxn_options_dict', None)
                         or {}).get('beta', {}) or {}
+            if beta['default'] is not None:
+                beta['default'] = float(beta['default'])
             for i, b in sorted(per_step.items()):
                 if b is not None and b != beta['default']:
-                    beta[i] = b
+                    beta[i] = float(b)
 
         notes = []
         if getattr(model, 'gas_thermo_mode', None) == 'ideal_gas':
@@ -1420,11 +1445,11 @@ class ModelExplainer:
         interactions = model.adsorbate_interaction_model or 'ideal'
         if interactions != 'ideal':
             interactions += ' (interaction_strength = %s)' % _fmt_param(
-                getattr(model, 'interaction_strength', None))
+                _as_float(getattr(model, 'interaction_strength', None)))
         return ModelSummary(
             setup_file=getattr(model, 'setup_file', None) or '',
             descriptor_names=list(model.descriptor_names),
-            descriptor_ranges=[list(r) for r in
+            descriptor_ranges=[[float(x) for x in r] for r in
                                (getattr(model, 'descriptor_ranges', None)
                                 or [])],
             resolution=getattr(model, 'resolution', None),
@@ -1481,7 +1506,9 @@ class ModelExplainer:
                 continue
             value = _simple_value(getattr(model, name, None))
             if value is not None:
-                params[name] = value
+                # settings of the correction modes are physical quantities
+                # (temperature, voltage, ...) even when written as 500 or 0
+                params[name] = _as_float(value)
         return params
 
     def _transition_state_sources(self):
@@ -1553,7 +1580,7 @@ class ModelExplainer:
         """
         self._ensure_ready()
         model = self.model
-        descriptors = list(descriptors)
+        descriptors = [float(x) for x in descriptors]
         mechanisms = getattr(model, 'rxn_mechanisms', None) or {}
         if mechanism is None:
             if mechanisms:
