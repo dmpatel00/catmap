@@ -669,3 +669,23 @@ def test_cli_summary_path_plot(co_log, capsys):
         capsys.readouterr()
     finally:
         os.chdir(cwd)
+
+
+def test_number_format():
+    import mpmath
+    from catmap.analyze.explain import _fmt, _fmt_param
+    assert _fmt(1.0) == '1.0' and _fmt(-3.0) == '-3.0' and _fmt(0.0) == '0.0'
+    assert _fmt(1.75) == '1.75' and _fmt(1e-30) == '1e-30'
+    assert _fmt(500) == '500' and _fmt(True) == 'True'
+    assert _fmt(mpmath.mpf(1)) == '1.0'
+    assert _fmt_param({'a': 1.0, 'b': [2, 0.5]}) == 'a = 1.0, b = [2, 0.5]'
+
+
+def test_report_numbers_keep_decimals(co_model):
+    explainer = ModelExplainer(co_model)
+    text = '\n'.join(str(x) for x in [
+        _quiet(explainer.summarize),
+        _quiet(explainer.explain_corrections, [1, 2]),
+        _quiet(explainer.explain_tof, [1, 2])])
+    assert 'O_s = 1.0, CO_s = 2.0' in text and '= 1, ' not in text
+    assert 'T = 500.0 K' in text and '[-1.0, 3.0]' in text

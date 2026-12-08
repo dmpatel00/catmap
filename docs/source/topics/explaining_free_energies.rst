@@ -37,26 +37,26 @@ For the HER tutorial:
 .. code:: text
 
     Model summary: HER.mkm
-      descriptors      H_s [-1, 1], OH_s [-2, 3]   (resolution [6, 6])
+      descriptors      H_s [-1.0, 1.0], OH_s [-2.0, 3.0]   (resolution [6, 6])
       energies         GeneralizedLinearScaler
       solver           SteadyStateSolver (numbers solver)
-      temperature      300 K
+      temperature      300.0 K
       interactions     ideal
 
     Thermodynamic corrections, in the order applied:
       gas              ideal_gas                    ideal gas (ASE IdealGasThermo) at 1 bar: ZPE + thermal enthalpy - T*S
-          temperature                300
+          temperature                300.0
       adsorbate        harmonic_adsorbate           harmonic oscillator (ASE HarmonicThermo): ZPE + thermal energy - T*S
-          temperature                300
+          temperature                300.0
       electrochemical  hbond_electrochemical        Update simple_electrochemical with hbonding corrections as if they were on Pt(111)
           voltage                    -0.1
           extrapolated_potential     0
           voltage_diff_drop          0
           beta                       0.5
-          temperature                300
+          temperature                300.0
           potential_reference_scale  SHE
       pressure         static_pressure              sets gas pressures from the input (no energy change)
-          gas_pressures              H2O_g = 0.03, H2_g = 0.01, pe_g = 1
+          gas_pressures              H2O_g = 0.03, H2_g = 0.01, pe_g = 1.0
 
     Species without vibrational frequencies:
       H-H_s            thermal correction is the average of its initial and final states
@@ -86,7 +86,7 @@ they are applied. For the CO oxidation model of
 
 .. code:: text
 
-    Free energies at O_s = 1, CO_s = 1.75   (T = 500 K)
+    Free energies at O_s = 1.0, CO_s = 1.75   (T = 500.0 K)
 
     Corrections applied, in order:
       gas              shomate_gas                  Shomate equation: ZPE + dH(T) - T*S(T)
@@ -124,7 +124,7 @@ way. From the HER tutorial:
 
 .. code:: text
 
-    Free energies at H_s = 1, OH_s = 3   (T = 300 K, U = -0.1, scale = SHE, beta = 0.5)
+    Free energies at H_s = 1.0, OH_s = 3.0   (T = 300.0 K, U = -0.1, scale = SHE, beta = 0.5)
 
     pe-H_s (transition state)
       E                                                1.240
@@ -177,7 +177,7 @@ to the left, and a diamond at the total, G - E.
 .. figure:: ../_static/explain_corrections_HER.png
    :width: 600px
 
-   Corrections in the HER tutorial at H_s = 1, OH_s = 3. The
+   Corrections in the HER tutorial at H_s = 1.0, OH_s = 3.0. The
    electrochemical term of OH_s (-0.5 eV) outweighs its thermal
    correction.
 
