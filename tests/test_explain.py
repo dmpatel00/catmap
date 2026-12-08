@@ -56,6 +56,21 @@ def assert_matches_rate_map(model, floor=1e-25):
     checked = 0
     for point, ref in model.rate_map:
         analysis = _quiet(explainer.explain_rates, point)
+        assert not analysis.notes
+        # residual = the solver's own steady-state function
+        model.solver.get_rate_constants(
+            list(model.scaler.get_rxn_parameters(point)), model._coverage)
+        f = model.ideal_mean_field_steady_state(
+            model.solver._kf, model.solver._kr, model._coverage,
+            model.gas_pressures, model._mpfloat, model._matrix) \
+            if model.adsorbate_interaction_model in (None, 'ideal') else None
+        if f is not None:
+            n_ads = len(model.adsorbate_names)
+            ours = [s['dtheta_dt'] for s in analysis.species
+                    if 'dtheta_dt' in s]
+            for a, b in zip(ours, list(f)[:n_ads]):
+                assert a == pytest.approx(float(b), rel=1e-6,
+                                          abs=1e-12 * analysis.gross_rate)
         for step, r in zip(analysis.steps, ref):
             if abs(float(r)) > floor:
                 assert float(step.rate) == pytest.approx(float(r), rel=1e-8)
@@ -94,6 +109,8 @@ def test_rates_match_solver(co_model):
 def test_step_quantities_consistent(co_model):
     point = co_model.rate_map[4][0]
     analysis = _quiet(ModelExplainer(co_model).explain_rates, point)
+    assert analysis.is_steady_state
+    assert 'NOT at steady state' not in str(analysis)
     kBT = analysis.kBT
     for step in analysis.steps:
         top = max(step.G_IS, step.G_TS, step.G_FS)
@@ -120,18 +137,112 @@ def test_capped_transition_state_is_flagged(co_model):
     point, cvg = co_model.coverage_map[4]
     explainer = ModelExplainer(co_model)
     base = _quiet(explainer.explain_rates, point)
-    params = list(co_model.scaler.get_rxn_parameters(point))
-    i_ts = co_model.index_map()['surface_species'].index('O-CO_s')
     # put the CO oxidation TS 0.2 eV below its initial state
-    params[i_ts] -= base.steps[2].G_TS - base.steps[2].G_IS + 0.2
+    shift = -(base.steps[2].G_TS - base.steps[2].G_IS + 0.2)
     analysis = _quiet(explainer.explain_rates, point, coverages=cvg,
-                      rxn_parameters=params)
+                      energy_shifts={'O-CO_s': shift})
     step = analysis.steps[2]
     assert step.G_TS == pytest.approx(step.G_IS - 0.2)
     assert step.G_af == 0
     assert step.G_ar == pytest.approx(step.G_IS - step.G_FS)
     assert any('0.200 eV below the initial state' in f for f in step.flags)
     assert not analysis.steps[1].flags
+
+
+def test_energy_shifts_equal_edited_rxn_parameters(co_model):
+    point, cvg = co_model.coverage_map[4]
+    explainer = ModelExplainer(co_model)
+    params = list(co_model.scaler.get_rxn_parameters(point))
+    params[co_model.index_map()['surface_species'].index('O_s')] += 0.1
+    by_list = _quiet(explainer.explain_rates, point, rxn_parameters=params)
+    by_name = _quiet(explainer.explain_rates, point,
+                     energy_shifts={'O_s': 0.1})
+    for a, b in zip(by_list.as_rows(), by_name.as_rows()):
+        assert a == b
+    assert 'O_s shifted by +0.100 eV' in by_name.notes
+
+
+def test_what_if_input_errors(co_model):
+    point = co_model.rate_map[4][0]
+    explainer = ModelExplainer(co_model)
+    with pytest.raises(ValueError, match='not an adsorbate or transition'):
+        explainer.explain_rates(point, energy_shifts={'CO_g': 0.1})
+    with pytest.raises(ValueError, match='rxn_parameters has 3 values; '
+                                         'expected 4'):
+        explainer.explain_rates(point, rxn_parameters=[0.0, 0.0, 0.0])
+    with pytest.raises(ValueError, match='coverages has 2 values'):
+        explainer.explain_rates(point, coverages=[0.5, 0.5])
+    with pytest.raises(ValueError, match='do not pass coverages'):
+        explainer.explain_rates(point, coverages=[0.1, 0.2, 0.7],
+                                resolve=True)
+
+
+def _check_resolve(model):
+    point = model.rate_map[4][0]
+    explainer = ModelExplainer(model)
+    base = _quiet(explainer.explain_rates, point)
+    coverage_before = list(model._coverage)
+
+    fixed = _quiet(explainer.explain_rates, point,
+                   energy_shifts={'O-CO_s': -0.2})
+    assert not fixed.is_steady_state
+    assert any('not re-solved' in n for n in fixed.notes)
+    assert 'NOT at steady state' in str(fixed)
+    # same coverages as the unmodified model, faster CO oxidation step
+    assert [s.get('coverage') for s in fixed.species] == \
+        [s.get('coverage') for s in base.species]
+    assert float(fixed.steps[2].rate) > 10 * float(base.steps[2].rate)
+
+    solved = _quiet(explainer.explain_rates, point,
+                    energy_shifts={'O-CO_s': -0.2}, resolve=True)
+    assert solved.is_steady_state
+    assert 'coverages re-solved for the modified energies' in solved.notes
+    r = [float(s.rate) for s in solved.steps]
+    # CO adsorbed = CO oxidized = 2 x O2 dissociated, at a higher TOF
+    assert r[0] == pytest.approx(r[2], rel=1e-8)
+    assert r[0] == pytest.approx(2 * r[1], rel=1e-8)
+    assert r[2] > 10 * float(base.steps[2].rate)
+
+    # the model's own state is untouched
+    assert list(model._coverage) == coverage_before
+    again = _quiet(explainer.explain_rates, point)
+    assert again.as_rows() == base.as_rows()
+    return explainer, point
+
+
+def test_resolve(co_model):
+    _check_resolve(co_model)
+
+
+def test_resolve_falls_back_to_smaller_steps(co_model, monkeypatch):
+    explainer, point = ModelExplainer(co_model), co_model.rate_map[4][0]
+    solver_class = type(co_model.solver)
+    original = solver_class.get_coverage
+    base = [float(x) for x in co_model.scaler.get_rxn_parameters(point)]
+    calls = []   # get_coverage calls for modified energies (from resolve)
+
+    def flaky(self, params, *args, **kwargs):
+        if [float(x) for x in params] != base:
+            calls.append(1)
+            if len(calls) == 1:   # the one-step attempt fails
+                raise ValueError('did not converge')
+        return original(self, params, *args, **kwargs)
+
+    monkeypatch.setattr(solver_class, 'get_coverage', flaky)
+    solved = _quiet(explainer.explain_rates, point,
+                    energy_shifts={'O-CO_s': -0.2}, resolve=True)
+    assert solved.is_steady_state
+    assert len(calls) == 3            # 1 failed + 2 half steps
+
+    def never(self, params, *args, **kwargs):
+        if [float(x) for x in params] != base:
+            raise ValueError('did not converge')
+        return original(self, params, *args, **kwargs)
+
+    monkeypatch.setattr(solver_class, 'get_coverage', never)
+    with pytest.raises(ValueError, match='even in 16 steps'):
+        _quiet(explainer.explain_rates, point,
+               energy_shifts={'O-CO_s': -0.2}, resolve=True)
 
 
 def test_theta_solver(tmp_path):
@@ -141,6 +252,7 @@ def test_theta_solver(tmp_path):
     analysis = _quiet(ModelExplainer(m).explain_rates, m.rate_map[4][0])
     cvg = dict((sp['name'], sp.get('coverage')) for sp in analysis.species)
     assert cvg['s'] == pytest.approx(1 - cvg['CO_s'] - cvg['O_s'], abs=1e-12)
+    _check_resolve(m)
 
 
 @pytest.mark.parametrize('name', ['EtOH_second_order', 'HER'])
@@ -149,8 +261,25 @@ def test_tutorial_models(name, tmp_path):
     model = build_model(name, tmp_path)
     assert_matches_rate_map(model)
     if name == 'EtOH_second_order':
-        analysis = _quiet(ModelExplainer(model).explain_rates,
-                          model.rate_map[0][0])
+        explainer = ModelExplainer(model)
+        point = model.rate_map[0][0]
+        analysis = _quiet(explainer.explain_rates, point)
         assert any(abs(s['G'] - s['G0']) > 1e-3 for s in analysis.species
                    if s['G0'] is not None)
         assert 'from interactions' in str(analysis)
+        # energies only: the model's interaction matrix is filled in
+        n = len(model.index_map()['surface_species'])
+        params = list(model.scaler.get_rxn_parameters(point))
+        assert len(params) == n + n * n
+        same = _quiet(explainer.explain_rates, point,
+                      rxn_parameters=params[:n])
+        assert any('interaction matrix from the model' in x
+                   for x in same.notes)
+        assert [r['rate'] for r in same.as_rows()] == \
+            [r['rate'] for r in analysis.as_rows()]
+        with pytest.raises(ValueError, match='%d \\(energies only\\)' % n):
+            explainer.explain_rates(point, rxn_parameters=params[:n + 1])
+        # interacting model re-solved after a shift
+        solved = _quiet(explainer.explain_rates, point,
+                        energy_shifts={'H_h': 0.2}, resolve=True)
+        assert solved.is_steady_state
