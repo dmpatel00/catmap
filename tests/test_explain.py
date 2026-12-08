@@ -384,3 +384,160 @@ def test_explain_corrections_electrochemical(name, tmp_path):
         assert all(t.superseded for t in ts.terms[:-1])
         assert any('barrier 0.26 eV' in f for f in ts.flags)
         assert '(replaces earlier terms)' in str(analysis)
+
+
+# ------------------------------------------------------------ explain_tof
+
+def test_explain_tof(co_model):
+    explainer = ModelExplainer(co_model)
+    for point, ref in co_model.rate_map:
+        analysis = _quiet(explainer.explain_tof, point)
+        rates = [float(r) for r in ref]
+        tof = dict((g.name, float(g.tof)) for g in analysis.gases)
+        scale = max(abs(r) for r in rates) or 1.0
+        assert tof['CO2_g'] == pytest.approx(rates[2], abs=1e-12 * scale)
+        assert tof['CO_g'] == pytest.approx(-rates[0], abs=1e-12 * scale)
+        assert tof['O2_g'] == pytest.approx(-rates[1], abs=1e-12 * scale)
+    analysis = _quiet(explainer.explain_tof, co_model.rate_map[4][0])
+    co2 = analysis.get('CO2_g')
+    assert co2.equation == 'TOF(CO2_g) = + r[2]'
+    assert co2.role == 'produced' and analysis.get('O2_g').role == 'consumed'
+    assert co2.shares() == [1.0] and not co2.flags
+    assert co2.rate_control is None       # not in output_variables
+    text = str(analysis)
+    assert 'CO2_g: TOF(CO2_g) = + r[2]' in text
+    assert [r['gas'] for r in analysis.as_rows()] == ['CO2_g', 'CO_g', 'O2_g']
+    one = _quiet(explainer.explain_tof, co_model.rate_map[4][0], gases='CO_g')
+    assert [g.name for g in one.gases] == ['CO_g']
+    with pytest.raises(ValueError, match='Not gases of this model'):
+        explainer.explain_tof(co_model.rate_map[4][0], gases=['CO_s'])
+    shifted = _quiet(explainer.explain_tof, co_model.rate_map[4][0],
+                     energy_shifts={'O-CO_s': -0.2}, resolve=True)
+    assert float(shifted.get('CO2_g').tof) > 10 * float(co2.tof)
+    assert 'What-if:' in str(shifted)
+
+
+def _co_variant(work, replace, **attrs):
+    src = TUTORIALS / '2-creating_microkinetic_model'
+    shutil.copy(src / 'energies.txt', work)
+    text = (src / 'CO_oxidation.mkm').read_text()
+    for old, new in replace:
+        assert old in text
+        text = text.replace(old, new)
+    (work / 'CO_oxidation.mkm').write_text(text)
+    cwd = os.getcwd()
+    os.chdir(work)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            m = ReactionModel(setup_file='CO_oxidation.mkm')
+            m.resolution = 3
+            for k, v in attrs.items():
+                setattr(m, k, v)
+            m.run()
+    finally:
+        os.chdir(cwd)
+    return m
+
+
+def test_tof_counts_each_step_once(tmp_path):
+    """CO adsorbing in pairs: CatMAP's TOF for CO is -r[0], although each
+    step consumes 2 CO; the explanation says so."""
+    m = _co_variant(tmp_path, [("               '*_s + CO_g -> CO*', ",
+                                "               '2*_s + 2CO_g -> 2CO*', ")])
+    explainer = ModelExplainer(m)
+    analysis = _quiet(explainer.explain_tof, [3.0, 1.75])
+    co, co2 = analysis.get('CO_g'), analysis.get('CO2_g')
+    assert co.terms[0].count == 2
+    assert float(co.tof) == pytest.approx(-0.5 * float(co2.tof), rel=1e-8)
+    assert any('counts its rate once' in f and '2 x r' in f
+               for f in co.flags)
+    assert not co2.flags
+    # at [1.0, 2.875] the TOFs are below the solver's residual
+    tiny = _quiet(explainer.explain_tof, [1.0, 2.875])
+    assert any('not resolve' in f for f in tiny.get('CO2_g').flags)
+
+
+def test_tof_rate_control(tmp_path):
+    m = _co_model(tmp_path, output_variables=['coverage', 'rate',
+                                              'rate_control'])
+    point = m.rate_map[4][0]
+    analysis = _quiet(ModelExplainer(m).explain_tof, point)
+    drc = dict(analysis.get('CO2_g').rate_control)
+    names = m.index_map()['surface_species']
+    ref = [row for pt, row in m.rate_control_map
+           if list(pt) == list(point)][0][list(m.gas_names).index('CO2_g')]
+    for sp, value in drc.items():
+        assert value == pytest.approx(float(ref[names.index(sp)]))
+    assert 'degree of rate control' in str(analysis)
+    # not shown for what-ifs (the map is for the unmodified model)
+    shifted = _quiet(ModelExplainer(m).explain_tof, point,
+                     energy_shifts={'O_s': 0.1})
+    assert shifted.get('CO2_g').rate_control is None
+
+
+# ------------------------------------------- re-loaded models and the CLI
+
+@pytest.fixture(scope='module')
+def co_log(tmp_path_factory):
+    """Directory with CO_oxidation.log and its data file from a run."""
+    work = tmp_path_factory.mktemp('log')
+    _co_model(work)
+    assert (work / 'CO_oxidation.log').exists()
+    return work
+
+
+def test_explain_reloaded_log(co_log, co_model):
+    cwd = os.getcwd()
+    os.chdir(co_log)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            m = ReactionModel(setup_file='CO_oxidation.log')
+            with pytest.raises(ValueError, match='model.run'):
+                ModelExplainer(m).explain_rates([1.0, 1.75])
+            m.run()     # re-loaded: sets up numerics, does not re-solve
+        point = co_model.rate_map[4][0]
+        ours = _quiet(ModelExplainer(m).explain_rates, point)
+        ref = _quiet(ModelExplainer(co_model).explain_rates, point)
+        assert ours.as_rows() == ref.as_rows()
+    finally:
+        os.chdir(cwd)
+
+
+def test_cli_explain(co_log, capsys):
+    from catmap import cli
+    cwd = os.getcwd()
+    os.chdir(co_log)
+    try:
+        cli.main('explain CO_oxidation.log --point=1.0,1.75 --tof '
+                 '--gas=CO2_g')
+        out = capsys.readouterr().out
+        assert 'TOF(CO2_g) = + r[2]' in out and 'CO_g:' not in out
+        cli.main('explain CO_oxidation.log --point=1.0,1.75 --rates '
+                 '--shift=O-CO_s=-0.2 --resolve')
+        out = capsys.readouterr().out
+        assert 'O-CO_s shifted by -0.200 eV' in out
+        assert 'coverages re-solved' in out
+        cli.main('explain CO_oxidation.log --equations')
+        out = capsys.readouterr().out
+        assert 'Rate equations' in out and 'Step 2:' in out
+        cli.main('explain CO_oxidation.log --point=1.0,1.75')
+        out = capsys.readouterr().out
+        for header in ['Rate equations', 'Free energies at',
+                       'Rates at', 'Turnover frequencies at']:
+            assert header in out
+        for bad in ['--rates', '--point=1 --rates', '--point=a,b --rates',
+                    '--point=1,1.75 --shift=O_s --rates']:
+            with pytest.raises(SystemExit):
+                cli.main('explain CO_oxidation.log ' + bad)
+            capsys.readouterr()
+    finally:
+        os.chdir(cwd)
+
+
+def test_unsolvable_point_error(tmp_path):
+    m = _co_variant(tmp_path, [("               '*_s + CO_g -> CO*', ",
+                                "               '2*_s + 2CO_g -> 2CO*', ")])
+    solved = [list(map(float, p)) for p, _ in m.coverage_map]
+    assert [1.0, 1.75] not in solved   # the mapper failed here too
+    with pytest.raises(ValueError, match='could not solve the steady state'):
+        _quiet(ModelExplainer(m).explain_rates, [1.0, 1.75])

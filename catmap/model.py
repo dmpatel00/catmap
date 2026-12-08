@@ -405,9 +405,13 @@ class ReactionModel:
                 data_file = 'data.pkl',
                 DEBUG = False,)
 
-        globs = {}
+        # log files written with numpy >= 2 contain reprs like
+        # np.float64(0.5), so provide numpy as np when reading them
+        globs = {'np': np}
         locs = defaults
-        exec(compile(open(setup_file, 'rb').read(), '<string>', 'exec'), globs, locs)
+        with open(setup_file, 'rb') as f:
+            source = f.read()
+        exec(compile(source, '<string>', 'exec'), globs, locs)
         for var in locs.keys():
             if var in self._classes:
                 #black magic to auto-import classes

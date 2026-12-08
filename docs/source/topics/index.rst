@@ -9,6 +9,7 @@ Topics
   standalone_script
   explaining_rates
   explaining_free_energies
+  explain_command
   thermodynamic_descriptors
   including_adsorbate_adsorbate_interactions
   electrochemistry

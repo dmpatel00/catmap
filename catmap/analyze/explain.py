@@ -21,6 +21,7 @@ Example::
     analysis = explainer.explain_rates([1.0, 1.75])
     print(analysis)
     print(explainer.explain_corrections([1.0, 1.75]))
+    print(explainer.explain_tof([1.0, 1.75]))
 """
 import re
 import warnings
@@ -29,7 +30,8 @@ from dataclasses import dataclass, field
 import catmap.model as _model_module
 
 __all__ = ['ModelExplainer', 'StepEquations', 'StepRate', 'RateAnalysis',
-           'CorrectionTerm', 'SpeciesCorrections', 'CorrectionAnalysis']
+           'CorrectionTerm', 'SpeciesCorrections', 'CorrectionAnalysis',
+           'TOFTerm', 'GasTOF', 'TOFAnalysis']
 
 _STATE_LINE = re.compile(r'^\s*(G_IS|G_TS|G_FS)\[(\d+)\]\s*=\s*(.+?)\s*$')
 _RATE_LINE = re.compile(r'^\s*r\[(\d+)\]\s*=\s*(.+?)\s*$')
@@ -432,6 +434,114 @@ class CorrectionAnalysis:
         return '\n'.join(lines)
 
 
+
+@dataclass
+class TOFTerm:
+    """One elementary step's contribution to a gas's turnover frequency.
+
+    ``sign`` is +1 if the gas is a product of the step as written, -1 if it
+    is a reactant. ``count`` is how many times it appears on that side;
+    CatMAP's turnover_frequency uses sign * rate regardless of ``count``.
+    """
+    step: int
+    reaction: str
+    sign: int
+    count: int
+    rate: object
+    both_sides: bool = False
+
+    @property
+    def contribution(self):
+        return self.sign * self.rate
+
+
+@dataclass
+class GasTOF:
+    """Turnover frequency of one gas (1/s per site; > 0 produced)."""
+    name: str
+    terms: list            # TOFTerm
+    flags: list = field(default_factory=list)
+    rate_control: list = None   # (species, degree of rate control)
+
+    @property
+    def tof(self):
+        return sum(t.contribution for t in self.terms) if self.terms else 0.0
+
+    @property
+    def role(self):
+        tof = float(self.tof)
+        return 'produced' if tof > 0 else 'consumed' if tof < 0 else '-'
+
+    @property
+    def equation(self):
+        if not self.terms:
+            return 'TOF(%s) = 0 (in no elementary step)' % self.name
+        return 'TOF(%s) = %s' % (self.name, ' '.join(
+            '%s r[%d]' % ('+' if t.sign > 0 else '-', t.step)
+            for t in self.terms))
+
+    def shares(self):
+        """Fraction of the summed |contributions| from each term."""
+        total = sum(abs(float(t.contribution)) for t in self.terms)
+        return [abs(float(t.contribution)) / total if total else 0.0
+                for t in self.terms]
+
+
+@dataclass
+class TOFAnalysis:
+    """Result of ``ModelExplainer.explain_tof`` at one point."""
+    rates: object       # RateAnalysis the TOFs were built from
+    gases: list         # GasTOF
+
+    def get(self, name):
+        for g in self.gases:
+            if g.name == name:
+                return g
+        raise KeyError(name)
+
+    def as_rows(self):
+        """One dict per gas and contributing step."""
+        rows = []
+        for g in self.gases:
+            for t, share in zip(g.terms, g.shares()):
+                rows.append(dict(gas=g.name, tof=float(g.tof), step=t.step,
+                                 reaction=t.reaction, sign=t.sign,
+                                 count=t.count, rate=float(t.rate),
+                                 contribution=float(t.contribution),
+                                 share=share))
+        return rows
+
+    def __str__(self):
+        r = self.rates
+        point = ', '.join('%s = %s' % (n, _fmt(v))
+                          for n, v in zip(r.descriptor_names, r.descriptors))
+        lines = ['Turnover frequencies at %s   (T = %s K, 1/s per site)'
+                 % (point, _fmt(r.temperature))]
+        if r.notes:
+            lines += ['What-if:'] + ['  * ' + n for n in r.notes]
+        lines += ['Steady state: max |dtheta/dt| = %s 1/s, largest forward/'
+                  'reverse rate %s 1/s%s'
+                  % (_fmt(r.steady_state_residual), _fmt(r.gross_rate),
+                     '' if r.is_steady_state else ' -> NOT at steady state'),
+                  '']
+        for g in self.gases:
+            lines.append('  %-16s %12s   %s' % (g.name, _fmt(g.tof), g.role))
+        for g in self.gases:
+            lines += ['', '%s: %s = %s 1/s' % (g.name, g.equation,
+                                               _fmt(g.tof))]
+            for t, share in zip(g.terms, g.shares()):
+                lines.append('  step %-3d %-48s %s r = %12s   (%3.0f%%)'
+                             % (t.step, t.reaction,
+                                '+' if t.sign > 0 else '-', _fmt(t.rate),
+                                100 * share))
+            if g.rate_control:
+                lines.append('  degree of rate control (rate_control map): '
+                             + ', '.join('%s %+.2f' % (sp, x)
+                                         for sp, x in g.rate_control))
+            lines += ['  ! ' + f for f in g.flags]
+        return '\n'.join(lines)
+
+
 class ModelExplainer:
     """Readable equations and step-by-step numbers for a CatMAP model.
 
@@ -443,6 +553,24 @@ class ModelExplainer:
     def __init__(self, model):
         self.model = model
         self._instrumented = None
+
+    def _ensure_ready(self):
+        """Check the model has been run; prepare a re-loaded one."""
+        model = self.model
+        if not hasattr(model, '_mpfloat'):
+            raise ValueError(
+                'Call model.run() before explaining it. For a model loaded '
+                'from a .log file of a finished run, run() does not solve '
+                'it again.')
+        # the mapper looks up solved points in its working maps, which a
+        # model re-loaded from a .log file does not have yet
+        if not hasattr(model, '_coverage_map'):
+            model._coverage_map = list(getattr(model, 'coverage_map', None)
+                                       or [])
+        if getattr(model, 'use_numbers_solver', False) and \
+                not hasattr(model, '_numbers_map'):
+            model._numbers_map = list(getattr(model, 'numbers_map', None)
+                                      or [])
 
     # ----------------------------------------------------------- helpers
     def _compiled_source(self, name):
@@ -577,6 +705,7 @@ class ModelExplainer:
         :returns: ``RateAnalysis``; ``print()`` it for a text report, or use
             ``as_rows()`` for a table.
         """
+        self._ensure_ready()
         model = self.model
         descriptors = list(descriptors)
         if resolve and coverages is not None:
@@ -585,7 +714,13 @@ class ModelExplainer:
         notes = []
         base_cov = base_numbers = None
         if coverages is None:
-            model.mapper.get_point_output(descriptors)
+            try:
+                model.mapper.get_point_output(descriptors)
+            except (ValueError, ZeroDivisionError, ArithmeticError) as e:
+                raise ValueError(
+                    'CatMAP could not solve the steady state at %s (%s). '
+                    'Points the model solved are in model.coverage_map; '
+                    'or pass coverages=...' % (descriptors, e)) from e
             base_cov = list(model._coverage)
             base_numbers = list(getattr(model, '_numbers', None) or [])
         base_params = list(model.scaler.get_rxn_parameters(descriptors))
@@ -801,6 +936,7 @@ class ModelExplainer:
         :returns: ``CorrectionAnalysis``; ``print()`` it for a report, or
             use ``species_rows()`` / ``as_rows()`` for tables.
         """
+        self._ensure_ready()
         model = self.model
         descriptors = list(descriptors)
         free = model.scaler.get_free_energies(descriptors)
@@ -940,6 +1076,105 @@ class ModelExplainer:
                     flags.append('%d frequencies at the max_entropy_per_mode '
                                  'cutoff of %.1f meV' % (n, nu_min * 1000))
         return flags
+
+    # -------------------------------------------------------------- TOF
+    def explain_tof(self, descriptors, gases=None, **what_if):
+        """Break the turnover frequency of each gas down into its steps.
+
+        Follows CatMAP's ``turnover_frequency``: for every elementary step
+        with the gas in its initial state the net rate is subtracted, and
+        for every step with the gas in its final state it is added (once,
+        whatever the stoichiometric coefficient). Positive values are
+        production, negative consumption.
+
+        :param descriptors: Point in descriptor space.
+        :param gases: Names of the gases to explain (default: all).
+        :param what_if: ``coverages``, ``rxn_parameters``, ``energy_shifts``
+            or ``resolve``, passed on to ``explain_rates``.
+        :returns: ``TOFAnalysis``; ``print()`` it for a report.
+        """
+        model = self.model
+        rates = self.explain_rates(descriptors, **what_if)
+        names = list(model.gas_names)
+        if gases is None:
+            gases = names
+        elif isinstance(gases, str):
+            gases = [gases]
+        unknown = [g for g in gases if g not in names]
+        if unknown:
+            raise ValueError('Not gases of this model: %s. Gases: %s'
+                             % (unknown, names))
+        rate_control = None if rates.notes else self._lookup_map(
+            'rate_control', rates.descriptors)
+        species_names = model.index_map()['surface_species']
+
+        result = []
+        for gas in gases:
+            terms, flags = [], []
+            for step, rxn in zip(rates.steps, model.elementary_rxns):
+                if gas in rxn[0]:
+                    sign, count = -1, rxn[0].count(gas)
+                elif gas in rxn[-1]:
+                    sign, count = 1, rxn[-1].count(gas)
+                else:
+                    continue
+                term = TOFTerm(step=step.index, reaction=step.reaction,
+                               sign=sign, count=count, rate=step.rate,
+                               both_sides=gas in rxn[0] and gas in rxn[-1])
+                terms.append(term)
+                if count > 1:
+                    flags.append(
+                        'step %d has %d %s on its %s side, but '
+                        'turnover_frequency counts its rate once (the '
+                        'actual amount is %d x r)'
+                        % (term.step, count, gas,
+                           'initial' if sign < 0 else 'final', count))
+                if term.both_sides:
+                    flags.append('step %d has %s on both sides; '
+                                 'turnover_frequency counts it as a '
+                                 'reactant only' % (term.step, gas))
+            entry = GasTOF(name=gas, terms=terms, flags=flags)
+            residual = rates.steady_state_residual
+            if terms and residual > 0 and \
+                    abs(float(entry.tof)) < 10 * residual:
+                flags.append(
+                    '|TOF| is below 10 x the steady-state residual (%s 1/s), '
+                    'so the solver does not resolve it' % _fmt(residual))
+            if rate_control is not None:
+                drc = list(rate_control[names.index(gas)])
+                pairs = sorted(zip(species_names, [float(x) for x in drc]),
+                               key=lambda p: -abs(p[1]))
+                entry.rate_control = [p for p in pairs if abs(p[1]) >= 0.01][:5]
+            result.append(entry)
+        self._check_tof(rates, result)
+        return TOFAnalysis(rates=rates, gases=result)
+
+    def _lookup_map(self, variable, descriptors):
+        """Value of an output map at exactly this point, or None."""
+        mapp = getattr(self.model, variable + '_map', None)
+        for pt, value in mapp or []:
+            if len(pt) == len(descriptors) and all(
+                    abs(float(a) - float(b)) < 1e-9
+                    for a, b in zip(pt, descriptors)):
+                return value
+        return None
+
+    def _check_tof(self, rates, gases):
+        """Compare with the solver's own turnover_frequency."""
+        model = self.model
+        saved = getattr(model, '_turnover_frequency', None)
+        try:
+            ref = model.solver.get_turnover_frequency(
+                [], rates=[s.rate for s in rates.steps])
+        finally:
+            model._turnover_frequency = saved
+        for g in gases:
+            a = float(g.tof)
+            b = float(ref[list(model.gas_names).index(g.name)])
+            if abs(a - b) > 1e-8 * max(abs(a), abs(b)):
+                warnings.warn('ModelExplainer: turnover frequency of %s '
+                              'differs from the solver (%s vs %s)'
+                              % (g.name, a, b))
 
     def _check_against_solver(self, params, coverages, kfs, krs):
         solver = self.model.solver
