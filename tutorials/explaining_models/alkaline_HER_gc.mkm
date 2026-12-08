@@ -1,0 +1,58 @@
+# Alkaline hydrogen evolution with grand-canonical potential dependence and
+# adsorbate-adsorbate interactions: the example of the "Example:
+# Grand-Canonical Potentials and Interactions" page of the documentation,
+# for catmap explain / catmap.analyze.ModelExplainer.
+#
+# The energies and gc_params are made up for illustration.
+#
+#   catmap explain alkaline_HER_gc.mkm --summary
+#   catmap explain alkaline_HER_gc.log --point=-1.0,300.0
+scaler = 'ThermodynamicScaler'
+
+rxn_expressions = [
+    "H2O_g + ele_g + *_s -> H2O-ele_s -> H_s + OH_g",   # Volmer
+    "H_s + H_s -> H2_g + 2*_s",                         # Tafel
+]
+
+surface_names = ['Pt']
+descriptor_names = ['voltage', 'temperature']
+descriptor_ranges = [[-1.5, -0.5], [300.0, 300.0]]
+resolution = [11, 1]
+beta = 0.5
+pH = 13.0
+
+species_definitions = {}
+species_definitions['H2_g'] = {'pressure': 1.0}
+species_definitions['H2O_g'] = {'pressure': 1.0}
+species_definitions['OH_g'] = {'pressure': 1.0}
+species_definitions['ele_g'] = {'pressure': 1.0, 'composition': {}}
+species_definitions['s'] = {'site_names': ['111'], 'total': 1.0}
+
+input_file = 'input.txt'
+gas_thermo_mode = 'frozen_gas'
+adsorbate_thermo_mode = 'frozen_adsorbate'
+
+# grand-canonical DFT: G(U) = G(U0) + p(U_SHE - U0) - p(0) with
+# p = numpy.poly1d(gc_params), U0 = gc_reference_potential (V vs SHE)
+electrochemical_thermo_mode = 'grand_canonical'
+gc_reference_potential = -0.5
+species_definitions['H_s'] = {
+    # -C/2*(U - U0)**2 - dq*(U - U0) with C = 0.6, dq = -0.15
+    'gc_params': [-0.3, 0.15, 0.0],
+    'self_interaction_parameter': [2.0],
+}
+# transition state: slope 0.4 in place of the transfer coefficient beta
+species_definitions['H2O-ele_s'] = {'gc_params': [0.4, 0.0]}
+
+# adsorbate-adsorbate interactions, felt above a coverage of 0.25
+adsorbate_interaction_model = 'first_order'
+interaction_response_function = 'smooth_piecewise_linear'
+species_definitions['s']['interaction_response_parameters'] = {
+    'cutoff': 0.25, 'smoothing': 0.01}
+
+output_variables = ['production_rate', 'coverage', 'free_energy', 'rate']
+
+decimal_precision = 200
+tolerance = 1e-50
+max_rootfinding_iterations = 1000
+max_bisections = 5

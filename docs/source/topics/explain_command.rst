@@ -75,3 +75,6 @@ Options
 
 The command runs the same code as ``catmap.analyze.ModelExplainer``; use
 the Python interface to work with the results as tables.
+
+:doc:`explain_example` walks through the output for a model with
+grand-canonical potential dependence and adsorbate-adsorbate interactions.
