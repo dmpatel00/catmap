@@ -101,6 +101,11 @@ def _point_key(descriptors):
 def run_model(name, workdir, tier='fast'):
     """Run tutorial model `name` in `workdir` and return its results as
     {variable: {'labels': ..., 'points': {descriptor_key: [floats]}}}."""
+    return collect(build_model(name, workdir, tier))
+
+
+def build_model(name, workdir, tier='fast'):
+    """Run tutorial model `name` in `workdir` and return the model."""
     spec = MODELS[name]
     src = TUTORIALS / spec['dir']
     workdir = Path(workdir)
@@ -126,7 +131,7 @@ def run_model(name, workdir, tier='fast'):
             model.run()
     finally:
         os.chdir(cwd)
-    return collect(model)
+    return model
 
 
 def collect(model):

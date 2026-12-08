@@ -1559,6 +1559,43 @@ class ReactionModel:
             f.write(txt)
         return standalone_script
 
+    def index_map(self):
+        """Names behind the positional indices used in the compiled functions.
+
+        The compiled model functions (see ``make_standalone``) refer to
+        species, sites and elementary steps by position. This returns the
+        name lists those positions index into:
+
+        - ``surface_species``: ``rxn_parameters[i]``, ``Gf[i]``, ``dGs[i]``
+          (adsorbates followed by transition states); also ``theta[i]``
+          inside ``rate_constants``.
+        - ``theta``: ``theta[i]`` in ``elementary_rates`` and the
+          steady-state and Jacobian functions. With the numbers solver the
+          empty sites (other than the gas 'site' ``g``) follow the
+          adsorbates.
+        - ``gas``: ``gas_energies[i]`` and ``p[i]``.
+        - ``site``: ``site_energies[i]`` and ``s[i]``.
+        - ``rxn``: elementary step ``i`` of ``r``, ``kf``, ``kr``, ``G_IS``,
+          ``G_TS``, ``G_FS``, ``G_af``, ``G_ar`` and ``prefactor_list``.
+        - ``prefactor``: the prefactor expression of each step.
+
+        :returns: dict of lists keyed as above.
+        """
+        adsorbates = list(self.adsorbate_names)
+        sites = list(self.site_names)
+        if getattr(self, 'use_numbers_solver', False):
+            theta_species = adsorbates + [s for s in sites if s != 'g']
+        else:
+            theta_species = adsorbates
+        return {
+            'surface_species': adsorbates + list(self.transition_state_names),
+            'theta': theta_species,
+            'gas': list(self.gas_names),
+            'site': sites,
+            'rxn': list(getattr(self, 'elementary_rxns', [])),
+            'prefactor': list(getattr(self, 'prefactor_list', None) or []),
+        }
+
     def _standalone_header(self):
         """Commented index legend placed at the top of the standalone script."""
         import datetime
@@ -1569,17 +1606,14 @@ class ReactionModel:
                 lines.append('#   %-*s %s' % (width, var + '[%d]' % i, name))
             return lines
 
+        idx = self.index_map()
         adsorbates = list(self.adsorbate_names)
-        transition_states = list(self.transition_state_names)
-        surface_species = adsorbates + transition_states
-        gases = list(self.gas_names)
-        sites = list(self.site_names)
-        if getattr(self, 'use_numbers_solver', False):
-            theta_species = adsorbates + [s for s in sites if s != 'g']
-        else:
-            theta_species = adsorbates
-        rxns = list(getattr(self, 'elementary_rxns', []))
-        prefactors = list(getattr(self, 'prefactor_list', None) or [])
+        surface_species = idx['surface_species']
+        gases = idx['gas']
+        sites = idx['site']
+        theta_species = idx['theta']
+        rxns = idx['rxn']
+        prefactors = idx['prefactor']
         n_max = max([len(surface_species), len(gases), len(sites),
                      len(theta_species), len(rxns), 1])
         width = len('theta[%d]' % n_max) + 1
