@@ -124,16 +124,16 @@ way. From the HER tutorial:
 
 .. code:: text
 
-    Free energies at H_s = 1.0, OH_s = 3.0   (T = 300.0 K, U = -0.1, scale = SHE, beta = 0.5)
+    Free energies at H_s = 0.0, OH_s = 0.5   (T = 300.0 K, U = -0.1, scale = SHE, beta = 0.5)
 
     pe-H_s (transition state)
-      E                                                1.240
+      E                                                0.843
       adsorbate: harmonic_adsorbate                   +0.079
           ZPE                                         +0.080
           thermal enthalpy                            +0.003
           -T*S                                        -0.004
       electrochemical: hbond_electrochemical          +0.050
-      G = E + corrections                              1.369
+      G = E + corrections                              0.972
       ! no vibrational frequencies: the thermal correction is the average of its initial and final states
 
 Some stages set a correction outright instead of adding to it. The
@@ -171,13 +171,14 @@ to the left, and a diamond at the total, G - E.
 
 .. code:: python
 
-    ax = explainer.plot_corrections([1.0, 3.0])
+    ax = explainer.plot_corrections([0.0, 0.5])
     ax.figure.savefig('corrections.png')
 
 .. figure:: ../_static/explain_corrections_HER.png
    :width: 600px
 
-   Corrections in the HER tutorial at H_s = 1.0, OH_s = 3.0. The
+   Corrections in the HER tutorial at H_s = 0.0, OH_s = 0.5, the middle
+   of its descriptor range. The
    electrochemical term of OH_s (-0.5 eV) outweighs its thermal
    correction.
 
@@ -188,14 +189,18 @@ corrections change reaction energies and barriers along a mechanism.
 
 .. code:: python
 
-    print(explainer.energy_path([1.0, 3.0]))
-    ax = explainer.plot_energy_path([1.0, 3.0])
+    print(explainer.energy_path([0.0, 0.5]))
+    ax = explainer.plot_energy_path([0.0, 0.5])
 
 .. figure:: ../_static/explain_path_HER.png
    :width: 600px
 
-   E (dashed) and G (solid) along all steps of the HER tutorial. The
-   cross marks a transition state the model raises to its final state.
+   E (dashed) and G (solid) along all steps of the HER tutorial at
+   H_s = 0.0, OH_s = 0.5. The gap between the lines is the total
+   correction at each level; by the end G is 0.76 eV below E. When a transition state lies below its
+   initial or final state, the model raises it to the higher of the two,
+   and the plot marks it with a cross (at H_s = 1.0, OH_s = 3.0, for
+   example, H-H_s is raised this way).
 
 The steps come from ``mechanism``: the name of an entry of
 ``rxn_mechanisms``, or a list in the same form (1-based, negative for a
