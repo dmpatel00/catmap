@@ -160,8 +160,31 @@ class RateAnalysis:
     descriptor_names: list
     temperature: float
     kBT: float
-    species: list    # dicts: name, kind, G0, G, coverage/pressure
+    species: list    # dicts: name, kind, G0, G, coverage/pressure, dtheta_dt
     steps: list      # StepRate
+    notes: list = field(default_factory=list)   # what-if modifications
+
+    @property
+    def steady_state_residual(self):
+        """Largest |dtheta/dt| of any adsorbate (1/s); ~0 at steady state."""
+        return max([abs(s['dtheta_dt']) for s in self.species
+                    if 'dtheta_dt' in s] or [0.0])
+
+    @property
+    def gross_rate(self):
+        """Largest forward or reverse rate of any step (1/s)."""
+        return max([max(abs(float(s.rate_forward)), abs(float(s.rate_reverse)))
+                    for s in self.steps] or [0.0])
+
+    @property
+    def is_steady_state(self):
+        """True if the residual is negligible next to the gross rates.
+
+        Net rates are often small differences of large forward and reverse
+        rates, so the residual is compared with ``gross_rate``.
+        """
+        residual = self.steady_state_residual
+        return residual == 0 or residual <= 1e-10 * self.gross_rate
 
     def as_rows(self):
         """One dict per elementary step (e.g. for pandas.DataFrame)."""
@@ -175,8 +198,15 @@ class RateAnalysis:
                           for n, v in zip(self.descriptor_names,
                                           self.descriptors))
         lines = ['Rates at %s   (T = %s K, kB*T = %.4f eV)'
-                 % (point, _fmt(self.temperature), self.kBT), '',
-                 'Free energies entering the rate expressions (eV):']
+                 % (point, _fmt(self.temperature), self.kBT)]
+        if self.notes:
+            lines += ['What-if:'] + ['  * ' + n for n in self.notes]
+        lines += ['Steady state: max |dtheta/dt| = %s 1/s, largest forward/'
+                  'reverse rate %s 1/s%s'
+                  % (_fmt(self.steady_state_residual), _fmt(self.gross_rate),
+                     '' if self.is_steady_state
+                     else ' -> NOT at steady state'),
+                  '', 'Free energies entering the rate expressions (eV):']
         interacting = any(abs(s['G'] - s['G0']) > 1e-12
                           for s in self.species if s['G0'] is not None)
         for s in self.species:
@@ -185,6 +215,8 @@ class RateAnalysis:
                 extra = 'p = %s bar' % _fmt(s['pressure'])
             elif s.get('coverage') is not None:
                 extra = 'theta = %s' % _fmt(s['coverage'])
+                if 'dtheta_dt' in s and not self.is_steady_state:
+                    extra += '   dtheta/dt = %s 1/s' % _fmt(s['dtheta_dt'])
             if interacting and s['G0'] is not None:
                 g = '%8.3f  (%+.3f from interactions)' % (
                     s['G'], s['G'] - s['G0'])
@@ -307,34 +339,73 @@ class ModelExplainer:
                 has_TS=len(rxn) == 3 and bool(rxn[1])))
         return out
 
-    def explain_rates(self, descriptors, coverages=None, rxn_parameters=None):
+    def explain_rates(self, descriptors, coverages=None, rxn_parameters=None,
+                      energy_shifts=None, resolve=False):
         """Evaluate every step of the rate calculation at a point.
 
         By default the steady-state coverages at ``descriptors`` are taken
         from the model's maps when the point has been solved, and solved
         otherwise (as ``model.mapper.get_point_output`` does).
 
+        The optional arguments evaluate "what-if" variations of the model at
+        the same point. Gas and site energies, pressures and temperature
+        always come from the model.
+
         :param descriptors: Point in descriptor space, e.g. ``[1.0, 1.75]``.
-        :param coverages: Optional coverages to use instead of the steady
-            state, in the order of ``model.index_map()['theta']``.
-        :param rxn_parameters: Optional free energies of the surface species
-            (``model.index_map()['surface_species']`` order, followed by the
-            interaction matrix for interacting models) to use instead of the
-            scaler's. Coverages are not re-solved for them, so pass
-            ``coverages`` too unless you want the coverages of the original
-            energies.
+        :param coverages: Coverages to use instead of the steady state, in
+            the order of ``model.index_map()['theta']``. Cannot be combined
+            with ``resolve``.
+        :param rxn_parameters: Free energies (eV) of the surface species, in
+            the order of ``model.index_map()['surface_species']``, to use
+            instead of the scaler's. For interacting models, either append
+            the flattened n x n interaction matrix or pass only the n
+            energies, in which case the model's interaction matrix is used.
+        :param energy_shifts: ``{species: shift_eV}`` added to the free
+            energies of adsorbates or transition states, e.g.
+            ``{'O-CO_s': -0.2}``. Applied on top of ``rxn_parameters`` if
+            both are given.
+        :param resolve: If True, solve the steady-state coverages for the
+            modified energies, starting from the steady state of the
+            unmodified model at this point (in up to 16 smaller steps if
+            the full change does not converge). If False (default), the
+            modified energies are evaluated at the unmodified coverages, so
+            the rates are not at steady state (see
+            ``RateAnalysis.steady_state_residual``).
         :returns: ``RateAnalysis``; ``print()`` it for a text report, or use
             ``as_rows()`` for a table.
         """
         model = self.model
         descriptors = list(descriptors)
+        if resolve and coverages is not None:
+            raise ValueError('resolve=True solves for the coverages; do not '
+                             'pass coverages as well.')
+        notes = []
+        base_cov = base_numbers = None
         if coverages is None:
             model.mapper.get_point_output(descriptors)
-            coverages = model._coverage
-        coverages = list(coverages)
-        params = list(model.scaler.get_rxn_parameters(descriptors))
+            base_cov = list(model._coverage)
+            base_numbers = list(getattr(model, '_numbers', None) or [])
+        base_params = list(model.scaler.get_rxn_parameters(descriptors))
+        params = base_params
         if rxn_parameters is not None:
-            params = list(rxn_parameters)
+            params = self._complete_params(rxn_parameters, base_params, notes)
+        if energy_shifts:
+            params = self._apply_shifts(params, energy_shifts, notes)
+        modified = rxn_parameters is not None or bool(energy_shifts)
+
+        if coverages is not None:
+            coverages = self._check_coverages(coverages)
+            notes.append('coverages supplied (not solved)')
+        elif resolve and modified:
+            coverages = self._resolve(params, base_params, base_cov,
+                                      base_numbers)
+            notes.append('coverages re-solved for the modified energies')
+        else:
+            coverages = base_cov
+            if modified:
+                notes.append('coverages are the steady state of the '
+                             'unmodified energies (not re-solved), so the '
+                             'rates are not at steady state')
         gas_energies = list(model._gas_energies)
         site_energies = list(model._site_energies)
         T = model.temperature
@@ -382,11 +453,17 @@ class ModelExplainer:
         n_ads = len(model.adsorbate_names)
         species = []
         for i, name in enumerate(surface):
-            species.append(dict(
+            entry = dict(
                 name=name,
                 kind='adsorbate' if i < n_ads else 'transition state',
                 G0=float(params[i]), G=float(Gf[i]),
-                coverage=float(coverages[i]) if i < n_ads else None))
+                coverage=float(coverages[i]) if i < n_ads else None)
+            if i < n_ads:
+                # net production of this adsorbate: zero at steady state
+                entry['dtheta_dt'] = float(sum(
+                    (rxn[-1].count(name) - rxn[0].count(name)) * step.rate
+                    for rxn, step in zip(model.elementary_rxns, steps)))
+            species.append(entry)
         for name, g, p in zip(idx['gas'], gas_energies, pressures):
             species.append(dict(name=name, kind='gas', G0=None,
                                 G=float(g), pressure=float(p)))
@@ -409,7 +486,99 @@ class ModelExplainer:
         return RateAnalysis(
             descriptors=descriptors,
             descriptor_names=list(model.descriptor_names),
-            temperature=T, kBT=kBT, species=species, steps=steps)
+            temperature=T, kBT=kBT, species=species, steps=steps,
+            notes=notes)
+
+    # ------------------------------------------------- what-if helpers
+    def _complete_params(self, rxn_parameters, base_params, notes):
+        """Check the length of user rxn_parameters; add the interaction
+        matrix of the model when only the energies are given."""
+        names = self.model.index_map()['surface_species']
+        n = len(names)
+        interacting = self.model.adsorbate_interaction_model not in (
+            None, 'ideal')
+        params = list(rxn_parameters)
+        if len(params) == n:
+            if interacting:
+                params += list(base_params[n:])
+                notes.append('surface free energies supplied '
+                             '(rxn_parameters); interaction matrix from the '
+                             'model')
+            else:
+                notes.append('surface free energies supplied '
+                             '(rxn_parameters)')
+        elif interacting and len(params) == n + n * n:
+            notes.append('surface free energies and interaction matrix '
+                         'supplied (rxn_parameters)')
+        else:
+            expected = ('%d (energies only) or %d (energies + %dx%d '
+                        'interaction matrix)' % (n, n + n * n, n, n)
+                        if interacting else '%d' % n)
+            raise ValueError(
+                'rxn_parameters has %d values; expected %s, in the order of '
+                'model.index_map()["surface_species"]: %s'
+                % (len(params), expected, names))
+        return params
+
+    def _apply_shifts(self, params, energy_shifts, notes):
+        names = self.model.index_map()['surface_species']
+        params = list(params)
+        for name, shift in energy_shifts.items():
+            if name not in names:
+                raise ValueError(
+                    'energy_shifts: %r is not an adsorbate or transition '
+                    'state of this model (gas and site energies cannot be '
+                    'shifted). Valid names: %s' % (name, names))
+            params[names.index(name)] += shift
+            notes.append('%s shifted by %+.3f eV' % (name, shift))
+        return params
+
+    def _check_coverages(self, coverages):
+        coverages = list(coverages)
+        theta = self.model.index_map()['theta']
+        if len(coverages) != len(theta):
+            raise ValueError(
+                'coverages has %d values; expected %d, in the order of '
+                'model.index_map()["theta"]: %s'
+                % (len(coverages), len(theta), theta))
+        return coverages
+
+    def _resolve(self, params, base_params, base_cov, base_numbers):
+        """Steady-state coverages for params, continued from the solution
+        for base_params; the model's solver state is restored afterwards."""
+        import contextlib
+        import io
+        model = self.model
+        numbers = getattr(model, 'use_numbers_solver', False)
+        saved = dict((a, getattr(model, a, None))
+                     for a in ('_coverage', '_numbers', '_rxn_parameters'))
+        guess0 = base_numbers if numbers else base_cov
+        last_error = None
+        try:
+            for n_steps in (1, 2, 4, 8, 16):
+                guess = list(guess0)
+                cvgs = None
+                try:
+                    for k in range(1, n_steps + 1):
+                        lam = float(k) / n_steps
+                        p = [b + lam * (q - b)
+                             for b, q in zip(base_params, params)]
+                        with contextlib.redirect_stdout(io.StringIO()):
+                            cvgs = model.solver.get_coverage(p, c0=guess)
+                        if cvgs is None:
+                            raise ValueError('solver returned no solution')
+                        guess = list(model._numbers) if numbers \
+                            else list(cvgs)
+                    return list(cvgs)
+                except (ValueError, ZeroDivisionError, ArithmeticError) as e:
+                    last_error = e
+            raise ValueError(
+                'Could not solve the steady state for the modified energies '
+                '(even in 16 steps from the unmodified solution): %s'
+                % last_error)
+        finally:
+            for a, v in saved.items():
+                setattr(model, a, v)
 
     def _check_against_solver(self, params, coverages, kfs, krs):
         solver = self.model.solver
