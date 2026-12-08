@@ -6,7 +6,9 @@ intermediate quantity of the rate calculation at a descriptor point:
 initial, transition and final state free energies, barriers, prefactors,
 rate constants, and forward and reverse rates. ``explain_corrections``
 breaks each free energy down into the electronic energy and the
-contribution of every thermodynamic correction.
+contribution of every thermodynamic correction; ``summarize`` describes
+the model as a whole, and ``plot_corrections`` / ``plot_energy_path``
+draw the corrections and their effect along a mechanism.
 
 The numbers come from the same compiled ``rate_constants`` and
 ``elementary_rates`` functions the solver uses, so they are what the model
@@ -22,6 +24,8 @@ Example::
     print(analysis)
     print(explainer.explain_corrections([1.0, 1.75]))
     print(explainer.explain_tof([1.0, 1.75]))
+    print(explainer.summarize())
+    explainer.plot_energy_path([1.0, 1.75])
 """
 import re
 import warnings
@@ -31,7 +35,8 @@ import catmap.model as _model_module
 
 __all__ = ['ModelExplainer', 'StepEquations', 'StepRate', 'RateAnalysis',
            'CorrectionTerm', 'SpeciesCorrections', 'CorrectionAnalysis',
-           'TOFTerm', 'GasTOF', 'TOFAnalysis']
+           'TOFTerm', 'GasTOF', 'TOFAnalysis', 'CorrectionStage',
+           'ModelSummary', 'PathLevel', 'EnergyPath']
 
 _STATE_LINE = re.compile(r'^\s*(G_IS|G_TS|G_FS)\[(\d+)\]\s*=\s*(.+?)\s*$')
 _RATE_LINE = re.compile(r'^\s*r\[(\d+)\]\s*=\s*(.+?)\s*$')
@@ -66,6 +71,41 @@ def _thermal_parts(value, terms, T, tol=1e-6):
     else:
         return None
     return [('ZPE', zpe), ('thermal enthalpy', thermal), ('-T*S', -T * S)]
+
+
+def _fmt_param(v):
+    if isinstance(v, dict):
+        return ', '.join('%s = %s' % (k, _fmt_param(x)) for k, x in v.items())
+    if isinstance(v, (list, tuple)):
+        return '[%s]' % ', '.join(_fmt_param(x) for x in v)
+    if isinstance(v, (bool, str)) or v is None:
+        return str(v)
+    try:
+        return _fmt(float(v))
+    except (TypeError, ValueError):
+        return str(v)
+
+
+def _simple_value(v, depth=0):
+    """v if it is a small, printable parameter value, else None."""
+    if v is None or callable(v):
+        return None
+    if isinstance(v, (bool, str, int, float)):
+        return v
+    if isinstance(v, (list, tuple)):
+        if len(v) > 12 or depth:
+            return None
+        items = [_simple_value(x, 1) for x in v]
+        return None if any(x is None for x in items) else list(items)
+    if isinstance(v, dict):
+        if not v or len(v) > 12 or depth:
+            return None
+        items = {k: _simple_value(x, 1) for k, x in v.items()}
+        return None if any(x is None for x in items.values()) else items
+    try:
+        return float(v)    # numpy and mpmath numbers
+    except (TypeError, ValueError):
+        return None
 
 
 def _rxn_text(rxn):
@@ -539,6 +579,126 @@ class TOFAnalysis:
                              + ', '.join('%s %+.2f' % (sp, x)
                                          for sp, x in g.rate_control))
             lines += ['  ! ' + f for f in g.flags]
+        return '\n'.join(lines)
+
+
+@dataclass
+class CorrectionStage:
+    """One thermodynamic correction stage of the model and its inputs."""
+    category: str
+    mode: str
+    description: str
+    parameters: dict          # model attribute -> value the mode reads
+    automatic: bool = False   # applied by CatMAP itself, not a *_mode
+
+
+@dataclass
+class ModelSummary:
+    """Result of ``ModelExplainer.summarize``: the model as a whole."""
+    setup_file: str
+    descriptor_names: list
+    descriptor_ranges: list
+    resolution: object
+    scaler: str
+    solver: str
+    temperature: float
+    interaction_model: str
+    stages: list               # CorrectionStage, in the order applied
+    transition_states: list    # (name, how its energy is obtained)
+    prefactors: list           # (expression, [0-based step indices])
+    beta: dict                 # 'default' and per-step overrides
+    missing_frequencies: list  # (species, consequence)
+    notes: list = field(default_factory=list)
+
+    def __str__(self):
+        lines = ['Model summary%s' % (': ' + self.setup_file
+                                      if self.setup_file else '')]
+        ranges = self.descriptor_ranges or [None] * len(self.descriptor_names)
+        lines.append('  descriptors      ' + ', '.join(
+            '%s %s' % (n, list(r) if r is not None else '')
+            for n, r in zip(self.descriptor_names, ranges)).strip()
+            + ('   (resolution %s)' % (self.resolution,)
+               if self.resolution is not None else ''))
+        lines.append('  energies         %s' % self.scaler)
+        lines.append('  solver           %s' % self.solver)
+        lines.append('  temperature      %s K' % _fmt(self.temperature))
+        lines.append('  interactions     %s' % self.interaction_model)
+        lines += ['', 'Thermodynamic corrections, in the order applied:']
+        for st in self.stages:
+            tag = '  (automatic)' if st.automatic else ''
+            lines.append('  %-16s %-28s %s%s' % (st.category, st.mode,
+                                                st.description, tag))
+            for k, v in st.parameters.items():
+                lines.append('      %-26s %s' % (k, _fmt_param(v)))
+        if self.missing_frequencies:
+            lines += ['', 'Species without vibrational frequencies:']
+            for name, why in self.missing_frequencies:
+                lines.append('  %-16s %s' % (name, why))
+        if self.transition_states:
+            lines += ['', 'Transition-state energies:']
+            for name, how in self.transition_states:
+                lines.append('  %-16s %s' % (name, how))
+        lines += ['', 'Rate constants: k = prefactor * exp(-G_a/(kB*T))']
+        for expr, steps in self.prefactors:
+            lines.append('  %-40s steps %s'
+                         % (expr, ', '.join(str(i) for i in steps)))
+        if self.beta:
+            lines.append('  beta (electrochemical symmetry factor): '
+                         + ', '.join('%s %s' % (k if k == 'default'
+                                                else 'step %s' % k,
+                                                _fmt_param(v))
+                                     for k, v in self.beta.items()))
+        if self.notes:
+            lines.append('')
+            lines += ['  * ' + n for n in self.notes]
+        return '\n'.join(lines)
+
+
+@dataclass
+class PathLevel:
+    """One level of an energy path: a state or a transition state."""
+    label: str
+    kind: str         # 'state' or 'TS'
+    step: int         # 0-based step leading to this level (None at start)
+    reverse: bool
+    E: float          # electronic energy relative to the start (eV)
+    G: float          # free energy relative to the start (eV)
+    capped: bool = False   # G_TS raised to max(G_IS, G_FS) by the model
+
+
+@dataclass
+class EnergyPath:
+    """Result of ``ModelExplainer.energy_path``."""
+    descriptors: list
+    descriptor_names: list
+    temperature: float
+    name: str
+    steps: list       # as given, 1-based and negative for reverse steps
+    levels: list      # PathLevel
+    notes: list = field(default_factory=list)
+
+    def as_rows(self):
+        return [dict(level=i, label=l.label, kind=l.kind, step=l.step,
+                     reverse=l.reverse, E=l.E, G=l.G, correction=l.G - l.E,
+                     capped=l.capped)
+                for i, l in enumerate(self.levels)]
+
+    def __str__(self):
+        point = ', '.join('%s = %s' % (n, _fmt(v))
+                          for n, v in zip(self.descriptor_names,
+                                          self.descriptors))
+        lines = ['Energy path %s at %s   (T = %s K, eV relative to the '
+                 'start)' % (self.name, point, _fmt(self.temperature)),
+                 '', '  %-5s %-34s %9s %9s %9s'
+                 % ('step', 'state', 'E', 'G', 'G - E')]
+        for l in self.levels:
+            step = '' if l.step is None else '%d%s' % (
+                l.step, 'r' if l.reverse else '')
+            label = ('[TS] ' if l.kind == 'TS' else '') + l.label
+            lines.append('  %-5s %-34s %9.3f %9.3f %+9.3f%s'
+                         % (step, label, l.E, l.G, l.G - l.E,
+                            '   ! G_TS capped' if l.capped else ''))
+        lines += ['  * ' + n for n in self.notes]
         return '\n'.join(lines)
 
 
@@ -1185,3 +1345,414 @@ class ModelExplainer:
                 warnings.warn('ModelExplainer: rate constants differ from '
                               'the solver (%s vs %s)' % (a, b))
                 return
+
+    # ---------------------------------------------------------- summary
+    def summarize(self):
+        """Model-wide summary of how energies and rates are obtained.
+
+        Lists the thermodynamic correction modes in the order they are
+        applied with the model settings each one reads (temperature,
+        pressures, voltage, pH, beta, ...), species without vibrational
+        frequencies, how every transition-state energy is obtained, and the
+        prefactor of every step. Unlike the other reports it does not need a
+        descriptor point.
+
+        :returns: ``ModelSummary``; ``print()`` it for a report.
+        """
+        self._ensure_ready()
+        model = self.model
+        stages = []
+        configured = list(getattr(model, 'thermodynamic_corrections', [])
+                          or [])
+        for category in configured:
+            mode = getattr(model, category + '_thermo_mode', None)
+            if mode:
+                stages.append(CorrectionStage(
+                    category, mode, self._describe_mode(mode),
+                    self._mode_parameters(mode)))
+        pressure = getattr(model, 'pressure_mode', None)
+        if pressure:
+            mode = pressure + '_pressure'
+            stages.append(CorrectionStage(
+                'pressure', mode, self._describe_mode(mode),
+                self._mode_parameters(mode)))
+        # stages CatMAP adds itself (hydrogen electrode references, ...),
+        # as recorded during the last evaluation of the corrections
+        known = {s.mode for s in stages}
+        for comp in getattr(model, '_correction_components', None) or []:
+            if comp['mode'] not in known and comp['changes']:
+                known.add(comp['mode'])
+                stages.append(CorrectionStage(
+                    comp['category'], comp['mode'],
+                    self._describe_mode(comp['mode']),
+                    self._mode_parameters(comp['mode']), automatic=True))
+
+        idx = model.index_map()
+        prefactors = []
+        for i in range(len(model.elementary_rxns)):
+            expr = idx['prefactor'][i] if i < len(idx['prefactor']) \
+                else 'kB*T/h'
+            for entry in prefactors:
+                if entry[0] == expr:
+                    entry[1].append(i)
+                    break
+            else:
+                prefactors.append((expr, [i]))
+
+        beta = {}
+        if 'electrochemical' in configured:
+            beta['default'] = getattr(model, 'beta', None)
+            per_step = (getattr(model, 'rxn_options_dict', None)
+                        or {}).get('beta', {}) or {}
+            for i, b in sorted(per_step.items()):
+                if b is not None and b != beta['default']:
+                    beta[i] = b
+
+        notes = []
+        if getattr(model, 'gas_thermo_mode', None) == 'ideal_gas':
+            notes.append('gas free energies are at the 1 bar standard '
+                         'state; pressures enter the rate expressions')
+        notes.append('transition states are capped in the rate constants: '
+                     'G_TS = max(G_IS, G_TS, G_FS)')
+        solver = type(model.solver).__name__
+        if getattr(model, 'use_numbers_solver', False):
+            solver += ' (numbers solver)'
+        interactions = model.adsorbate_interaction_model or 'ideal'
+        if interactions != 'ideal':
+            interactions += ' (interaction_strength = %s)' % _fmt_param(
+                getattr(model, 'interaction_strength', None))
+        return ModelSummary(
+            setup_file=getattr(model, 'setup_file', None) or '',
+            descriptor_names=list(model.descriptor_names),
+            descriptor_ranges=[list(r) for r in
+                               (getattr(model, 'descriptor_ranges', None)
+                                or [])],
+            resolution=getattr(model, 'resolution', None),
+            scaler=type(model.scaler).__name__, solver=solver,
+            temperature=float(model.temperature),
+            interaction_model=interactions, stages=stages,
+            transition_states=self._transition_state_sources(),
+            prefactors=prefactors, beta=beta,
+            missing_frequencies=self._missing_frequencies(configured),
+            notes=notes)
+
+    # model attributes that describe the network, not settings of a mode
+    _STRUCTURAL = {
+        'adsorbate_names', 'gas_names', 'transition_state_names',
+        'site_names', 'species_definitions', 'frequency_dict',
+        'thermodynamic_variables', 'rxn_options_dict', 'force_recompilation',
+        'force_recalculation', 'scaler', 'global_reactions',
+        'elementary_rxns', 'echem_transition_state_names', 'pressure_mode',
+        'thermodynamic_corrections', 'pressure', 'descriptor_names'}
+
+    def _mode_parameters(self, mode, _seen=None):
+        """Model settings the correction method ``mode`` reads."""
+        import inspect
+        model = self.model
+        cls = type(model.thermodynamics)
+        func = getattr(cls, mode, None)
+        if func is None:
+            return {}
+        try:
+            src = inspect.getsource(func)
+        except (OSError, TypeError):
+            return {}
+        seen = _seen if _seen is not None else {mode}
+        params = {}
+        for name in re.findall(r'self\.([A-Za-z]\w*)', src):
+            if name in params or name in self._STRUCTURAL:
+                continue
+            attr = getattr(cls, name, None)
+            if callable(attr):
+                # another correction method this one builds on
+                if name not in seen and (name in MODE_DESCRIPTIONS or
+                                         name.endswith(('_electrochemical',
+                                                        '_gas', '_adsorbate',
+                                                        '_pressure'))):
+                    seen.add(name)
+                    for k, v in self._mode_parameters(name, seen).items():
+                        params.setdefault(k, v)
+                continue
+            if name == 'gas_pressures':
+                pressures = getattr(model, 'gas_pressures', None)
+                if pressures is not None:
+                    params[name] = dict(zip(model.gas_names,
+                                            [float(p) for p in pressures]))
+                continue
+            value = _simple_value(getattr(model, name, None))
+            if value is not None:
+                params[name] = value
+        return params
+
+    def _transition_state_sources(self):
+        model = self.model
+        constraints = getattr(model, 'scaling_constraint_dict', None) or {}
+        echem = set(getattr(model, 'echem_transition_state_names', None)
+                    or [])
+        scaler = type(model.scaler).__name__
+        out = []
+        for ts in model.transition_state_names:
+            if ts in echem:
+                how = ('generated electrochemical TS: G_FS + barrier + '
+                       '(1 - beta)*(G_IS - G_FS)')
+            elif scaler != 'GeneralizedLinearScaler':
+                how = 'from the %s' % scaler
+            elif isinstance(constraints.get(ts), list):
+                how = 'linear in the descriptors (scaling_constraint_dict)'
+            elif ts in constraints:
+                how = 'scaling: %s' % constraints[ts]
+            else:
+                how = 'scaling: %s (transition_state_scaling_mode)' % \
+                    getattr(model, 'transition_state_scaling_mode', None)
+            out.append((ts, how))
+        return out
+
+    def _missing_frequencies(self, configured):
+        model = self.model
+        need = {'ideal_gas', 'harmonic_adsorbate', 'hindered_adsorbate',
+                'zero_point_gas', 'zero_point_adsorbate'}
+        out = []
+        groups = [('gas', model.gas_names), ('adsorbate',
+                                             model.adsorbate_names),
+                  ('adsorbate', model.transition_state_names)]
+        echem = set(getattr(model, 'echem_transition_state_names', None)
+                    or [])
+        for category, names in groups:
+            mode = getattr(model, category + '_thermo_mode', None)
+            if category not in configured or mode not in need:
+                continue
+            for name in names:
+                if model.frequency_dict.get(name) or name in echem:
+                    continue
+                if name in model.transition_state_names and \
+                        mode in _THERMAL_TS_AVERAGING:
+                    why = ('thermal correction is the average of its '
+                           'initial and final states')
+                elif name in getattr(model, 'electrochemical_species', []) \
+                        or name in ('pe_g', 'ele_g', 'H_g', 'OH_g'):
+                    continue
+                else:
+                    why = 'no %s correction (%s)' % (
+                        'thermal', mode)
+                out.append((name, why))
+        return out
+
+    # ------------------------------------------------------ energy path
+    def energy_path(self, descriptors, mechanism=None):
+        """Electronic and free energies along a sequence of steps.
+
+        :param descriptors: Point in descriptor space.
+        :param mechanism: Name of an entry of ``model.rxn_mechanisms``, or
+            a list of steps in the same form (1-based, negative for a step
+            run in reverse). Default: the first mechanism of the model, or
+            all steps in order.
+        :returns: ``EnergyPath``. ``G`` follows the model, including the
+            transition-state cap; ``E`` is the electronic energy without
+            any correction. Neither includes pressures or adsorbate
+            interactions.
+        """
+        self._ensure_ready()
+        model = self.model
+        descriptors = list(descriptors)
+        mechanisms = getattr(model, 'rxn_mechanisms', None) or {}
+        if mechanism is None:
+            if mechanisms:
+                name = list(mechanisms)[0]
+                steps = list(mechanisms[name])
+            else:
+                name = 'all steps'
+                steps = list(range(1, len(model.elementary_rxns) + 1))
+        elif isinstance(mechanism, str):
+            if mechanism not in mechanisms:
+                raise ValueError('No mechanism %r; the model defines %s'
+                                 % (mechanism, list(mechanisms) or 'none'))
+            name, steps = mechanism, list(mechanisms[mechanism])
+        else:
+            steps = list(mechanism)
+            name = {tuple(v): k for k, v in mechanisms.items()}.get(
+                tuple(steps), 'steps %s' % steps)
+        n = len(model.elementary_rxns)
+        for st in steps:
+            if not isinstance(st, (int,)) or st == 0 or abs(st) > n:
+                raise ValueError('Steps are 1-based (negative for reverse) '
+                                 'and between 1 and %d, got %r' % (n, st))
+        G = dict(model.scaler.get_free_energies(descriptors))
+        E = dict(model._electronic_energy_dict)
+
+        def energy(state, d):
+            return float(model.get_state_energy(state, d)) if state else None
+
+        levels = []
+        e = g = 0.0
+        for k, st in enumerate(steps):
+            i, reverse = abs(st) - 1, st < 0
+            rxn = model.elementary_rxns[i]
+            IS, FS = rxn[0], rxn[-1]
+            TS = rxn[1] if len(rxn) == 3 and rxn[1] else None
+            if reverse:
+                IS, FS = FS, IS
+            if k == 0:
+                levels.append(PathLevel(' + '.join(IS), 'state', None,
+                                        False, 0.0, 0.0))
+            e_is, e_fs, e_ts = (energy(IS, E), energy(FS, E),
+                                energy(TS, E))
+            g_is, g_fs, g_ts = (energy(IS, G), energy(FS, G),
+                                energy(TS, G))
+            if TS:
+                g_top = max(g_is, g_fs, g_ts)
+                levels.append(PathLevel(
+                    ' + '.join(TS), 'TS', i, reverse, e + e_ts - e_is,
+                    g + g_top - g_is, capped=g_ts < g_top - 1e-12))
+            e += e_fs - e_is
+            g += g_fs - g_is
+            levels.append(PathLevel(' + '.join(FS), 'state', i, reverse,
+                                    e, g))
+        notes = ['E: electronic (formation) energies; G: free energies with '
+                 'all corrections (gases at 1 bar, no adsorbate '
+                 'interactions)']
+        if any(l.capped for l in levels):
+            notes.append('capped: the transition state lies below its '
+                         'initial or final state, so the model raises it '
+                         'to max(G_IS, G_FS)')
+        return EnergyPath(descriptors=descriptors,
+                          descriptor_names=list(model.descriptor_names),
+                          temperature=float(model.temperature), name=name,
+                          steps=steps, levels=levels, notes=notes)
+
+    def plot_energy_path(self, descriptors, mechanism=None, ax=None,
+                         labels=True):
+        """Plot electronic (E) and free (G) energies along a mechanism.
+
+        The gap between the two lines at each level is the sum of all
+        thermodynamic corrections there. See ``energy_path`` for the
+        arguments. Returns the matplotlib axes.
+        """
+        import numpy as np
+        import matplotlib.pyplot as plt
+        from .style import get_colors, style_context
+        path = self.energy_path(descriptors, mechanism)
+        with style_context('default'):
+            if ax is None:
+                fig, ax = plt.subplots(figsize=(7, 4))
+            color_G, color_E = get_colors(4)[3], '#777777'
+            states = [l for l in path.levels if l.kind == 'state']
+            for key, color, ls, label in (('G', color_G, '-', 'G (free '
+                                           'energy)'),
+                                          ('E', color_E, '--',
+                                           'E (electronic energy)')):
+                x0 = 0
+                first = True
+                prev = None
+                pending_ts = None
+                for l in path.levels:
+                    y = getattr(l, key)
+                    if l.kind == 'TS':
+                        pending_ts = l
+                        continue
+                    if prev is not None:
+                        xs = np.linspace(x0 - 1 + 0.35, x0 - 0.35, 30)
+                        y0 = getattr(prev, key)
+                        if pending_ts is not None:
+                            yt = getattr(pending_ts, key)
+                            t = np.linspace(0, 1, 30)
+                            # rise to the TS and fall to the next state
+                            ys = np.where(
+                                t < 0.5,
+                                y0 + (yt - y0) * (1 - (1 - 2 * t) ** 2),
+                                y + (yt - y) * (1 - (2 * t - 1) ** 2))
+                            ax.plot(xs, ys, color=color, ls=ls, lw=1.2)
+                            if pending_ts.capped and key == 'G':
+                                ax.plot(xs[15], yt, 'x', color=color)
+                        else:
+                            ax.plot([xs[0], xs[-1]], [y0, y], color=color,
+                                    ls=':', lw=1)
+                    ax.plot([x0 - 0.35, x0 + 0.35], [y, y], color=color,
+                            ls=ls if key == 'E' else '-', lw=2.5,
+                            label=label if first else None)
+                    first = False
+                    prev, pending_ts = l, None
+                    x0 += 1
+            if labels:
+                ax.set_xticks(range(len(states)))
+                ax.set_xticklabels([l.label for l in states], rotation=30,
+                                   ha='right', fontsize='small')
+            else:
+                ax.set_xticks([])
+            ax.set_ylabel('energy relative to the start (eV)')
+            point = ', '.join('%s = %s' % (n, _fmt(v)) for n, v in
+                              zip(path.descriptor_names, path.descriptors))
+            ax.set_title('%s at %s' % (path.name, point), fontsize='medium')
+            ax.legend(fontsize='small', frameon=False)
+            ax.figure.tight_layout()
+        return ax
+
+    def plot_corrections(self, descriptors, species=None, ax=None):
+        """Plot what each correction adds to every free energy.
+
+        One row per species (its electronic energy E is given next to the
+        name): every correction term is a bar colored by its category,
+        positive terms stacked to the right of 0 and negative terms to the
+        left, and the diamond marks the total correction, G - E. Superseded terms are left out, as in
+        ``explain_corrections``.
+
+        :param descriptors: Point in descriptor space.
+        :param species: Names to show (default: every species the model
+            uses, without sites).
+        :returns: the matplotlib axes.
+        """
+        import matplotlib.pyplot as plt
+        from matplotlib.patches import Patch
+        from matplotlib.lines import Line2D
+        from .style import get_colors, style_context
+        analysis = self.explain_corrections(descriptors)
+        if species is None:
+            rows = [s for s in analysis.species
+                    if s.G is not None and s.kind != 'site']
+        else:
+            rows = [analysis.get(name) for name in species]
+        categories = []
+        for s in rows:
+            for t in s.terms:
+                if not t.superseded and t.category not in categories:
+                    categories.append(t.category)
+        colors = dict(zip(categories, get_colors(len(categories))))
+        with style_context('default'):
+            if ax is None:
+                fig, ax = plt.subplots(figsize=(7, 0.35 * len(rows) + 1.4))
+            for y, s in enumerate(rows):
+                # positive terms stack to the right of 0, negative ones to
+                # the left, so that none hides another
+                right = left = 0.0
+                for t in s.terms:
+                    if t.superseded or not t.value:
+                        continue
+                    start = right if t.value > 0 else left
+                    ax.barh(y, t.value, left=start, height=0.6,
+                            color=colors[t.category], edgecolor='white',
+                            linewidth=0.5)
+                    if t.value > 0:
+                        right += t.value
+                    else:
+                        left += t.value
+                ax.plot([s.correction], [y], 'D', color='k', ms=4,
+                        mfc='white')
+            ax.axvline(0, color='k', lw=0.8)
+            ax.use_sticky_edges = False
+            ax.margins(x=0.05)
+            ax.set_yticks(range(len(rows)))
+            ax.set_yticklabels(['%s  (E = %.2f)' % (s.name, s.E)
+                                for s in rows], fontsize='small')
+            ax.invert_yaxis()
+            ax.set_xlabel('correction to E (eV)')
+            point = ', '.join('%s = %s' % (n, _fmt(v)) for n, v in
+                              zip(analysis.descriptor_names,
+                                  analysis.descriptors))
+            ax.set_title('G = E + corrections at %s' % point,
+                         fontsize='medium')
+            handles = [Patch(color=colors[c], label=c) for c in categories]
+            handles.append(Line2D([], [], marker='D', ls='', color='k',
+                                  ms=4, mfc='white', label='G - E'))
+            ax.legend(handles=handles, fontsize='small', frameon=False,
+                      loc='center left', bbox_to_anchor=(1.0, 0.5))
+            ax.figure.tight_layout()
+        return ax

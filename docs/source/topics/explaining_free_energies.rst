@@ -21,6 +21,62 @@ corrections were applied and how large they are.
 The rate expressions that use these free energies are explained in
 :doc:`explaining_rates`.
 
+The whole model at a glance
+---------------------------
+
+``ModelExplainer.summarize()`` needs no descriptor point. It lists the
+corrections in the order they are applied, with the model settings each
+one reads, plus species without vibrational frequencies, how each
+transition-state energy is obtained, and the prefactor of every step.
+For the HER tutorial:
+
+.. code:: python
+
+    print(explainer.summarize())
+
+.. code:: text
+
+    Model summary: HER.mkm
+      descriptors      H_s [-1, 1], OH_s [-2, 3]   (resolution [6, 6])
+      energies         GeneralizedLinearScaler
+      solver           SteadyStateSolver (numbers solver)
+      temperature      300 K
+      interactions     ideal
+
+    Thermodynamic corrections, in the order applied:
+      gas              ideal_gas                    ideal gas (ASE IdealGasThermo) at 1 bar: ZPE + thermal enthalpy - T*S
+          temperature                300
+      adsorbate        harmonic_adsorbate           harmonic oscillator (ASE HarmonicThermo): ZPE + thermal energy - T*S
+          temperature                300
+      electrochemical  hbond_electrochemical        Update simple_electrochemical with hbonding corrections as if they were on Pt(111)
+          voltage                    -0.1
+          extrapolated_potential     0
+          voltage_diff_drop          0
+          beta                       0.5
+          temperature                300
+          potential_reference_scale  SHE
+      pressure         static_pressure              sets gas pressures from the input (no energy change)
+          gas_pressures              H2O_g = 0.03, H2_g = 0.01, pe_g = 1
+
+    Species without vibrational frequencies:
+      H-H_s            thermal correction is the average of its initial and final states
+      ...
+
+    Transition-state energies:
+      H-H_s            scaling: initial_state
+      ...
+
+    Rate constants: k = prefactor * exp(-G_a/(kB*T))
+      kB*T/h                                   steps 0, 1, 2, 3, 4
+      beta (electrochemical symmetry factor): default 0.5
+
+The settings under each mode are the model attributes its code reads
+(found from the source of the ``ThermoCorrections`` method, including the
+methods it builds on, such as ``simple_electrochemical`` under
+``hbond_electrochemical``). Attributes that are not set are left out.
+Stages CatMAP adds by itself, such as the hydrogen electrode references,
+are marked ``(automatic)``.
+
 The report
 ----------
 
@@ -106,6 +162,50 @@ The report also notes that ideal-gas free energies are at the 1 bar
 standard state (pressures enter the rate expressions instead) and that
 adsorbate-adsorbate interactions are added later, in the rate expressions.
 
+Plots
+-----
+
+``plot_corrections`` shows every correction term at a point as a bar,
+colored by category: positive terms to the right of zero, negative terms
+to the left, and a diamond at the total, G - E.
+
+.. code:: python
+
+    ax = explainer.plot_corrections([1.0, 3.0])
+    ax.figure.savefig('corrections.png')
+
+.. figure:: ../_static/explain_corrections_HER.png
+   :width: 600px
+
+   Corrections in the HER tutorial at H_s = 1, OH_s = 3. The
+   electrochemical term of OH_s (-0.5 eV) outweighs its thermal
+   correction.
+
+``energy_path`` and ``plot_energy_path`` follow a sequence of steps and
+show the electronic energy E and the free energy G of each state and
+transition state, relative to the start, so you can see how the
+corrections change reaction energies and barriers along a mechanism.
+
+.. code:: python
+
+    print(explainer.energy_path([1.0, 3.0]))
+    ax = explainer.plot_energy_path([1.0, 3.0])
+
+.. figure:: ../_static/explain_path_HER.png
+   :width: 600px
+
+   E (dashed) and G (solid) along all steps of the HER tutorial. The
+   cross marks a transition state the model raises to its final state.
+
+The steps come from ``mechanism``: the name of an entry of
+``rxn_mechanisms``, or a list in the same form (1-based, negative for a
+step run in reverse, e.g. ``[1, 1, 2, 3, 3]``). By default it is the
+model's first mechanism, or all steps in order. G is what the model uses,
+including the transition-state cap ``max(G_IS, G_TS, G_FS)``; E has no
+corrections. Neither includes gas pressures or adsorbate interactions.
+In the text report, step numbers are 0-based as in the other reports and
+an ``r`` marks a reverse step.
+
 Working with the results
 ------------------------
 
@@ -114,7 +214,10 @@ Working with the results
 ``E``, ``G``, ``correction``, ``flags`` and ``terms``. Each term
 (``CorrectionTerm``) has ``category``, ``mode``, ``value`` (eV),
 ``replaced``, ``superseded`` and ``parts``. ``analysis.get('CO_g')``
-returns one species.
+returns one species. ``summarize()`` returns a ``ModelSummary`` (with
+``stages``, each a ``CorrectionStage`` with ``category``, ``mode``,
+``parameters`` and ``automatic``), and ``energy_path`` an ``EnergyPath``
+whose ``as_rows()`` gives one row per level.
 
 For tables:
 
