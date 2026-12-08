@@ -16,15 +16,22 @@ usage['explain'] = """catmap explain <log-or-mkm-file> --point=X,Y [options]
     frequencies at a descriptor point (catmap.analyze.ModelExplainer).
     Give the .log file of a finished run to reuse its results; an .mkm
     file is run first (writing its .log and data files as usual).
+      --summary       corrections, settings, TS energies and prefactors
+                      of the whole model (no --point needed)
       --equations     rate equations of every step (no --point needed)
       --corrections   free energy of each species, correction by correction
       --rates         every step of the rate calculation
       --tof           turnover frequency of each gas, step by step
+      --path          electronic and free energies along a mechanism
+      --mechanism=M   with --path/--plot: a name from rxn_mechanisms or
+                      1-based steps, e.g. 1,1,2,3,3 (default: the first)
+      --plot=FILE     save plots of the corrections and the energy path
       --gas=NAME      with --tof, only this gas (repeatable)
       --shift=SPECIES=EV   shift a free energy (repeatable)
       --resolve       re-solve the coverages for shifted energies
       --verbose       show the solver output
-    Without --equations/--corrections/--rates/--tof all four are shown.
+    Without a section option, --summary, --equations, --corrections,
+    --rates and --tof are shown.
 """
 
 
@@ -41,12 +48,14 @@ def get_options(args=None, get_parser=False):
         version=catmap.__version__)
     # options of "catmap explain"
     parser.add_option('--point', help='descriptor point, e.g. 1.0,1.75')
-    for flag in ['equations', 'corrections', 'rates', 'tof', 'resolve',
-                 'verbose']:
+    for flag in ['summary', 'equations', 'corrections', 'rates', 'tof',
+                 'path', 'resolve', 'verbose']:
         parser.add_option('--' + flag, action='store_true', default=False)
     parser.add_option('--gas', action='append', default=[])
     parser.add_option('--shift', action='append', default=[],
                       help='SPECIES=EV, e.g. O-CO_s=-0.2')
+    parser.add_option('--mechanism')
+    parser.add_option('--plot', metavar='FILE')
 
     if args is not None:
         options, args = parser.parse_args(args.split())
@@ -131,10 +140,11 @@ def explain(setup_file, options, parser):
     from catmap import ReactionModel
     from catmap.analyze import ModelExplainer
 
-    parts = [p for p in ('equations', 'corrections', 'rates', 'tof')
-             if getattr(options, p)]
-    if not parts:
-        parts = ['equations', 'corrections', 'rates', 'tof']
+    sections_all = ('summary', 'equations', 'corrections', 'rates', 'tof',
+                    'path')
+    parts = [p for p in sections_all if getattr(options, p)]
+    if not parts and not options.plot:
+        parts = ['summary', 'equations', 'corrections', 'rates', 'tof']
     point = None
     if options.point:
         try:
@@ -142,8 +152,15 @@ def explain(setup_file, options, parser):
         except ValueError:
             parser.error('--point must be comma-separated numbers, '
                          'e.g. --point=1.0,1.75')
-    elif parts != ['equations']:
-        parser.error('--point is required (except with only --equations).')
+    elif set(parts) - {'summary', 'equations'} or options.plot:
+        parser.error('--point is required (except with only --summary '
+                     'and --equations).')
+    mechanism = None
+    if options.mechanism:
+        try:
+            mechanism = [int(x) for x in options.mechanism.split(',')]
+        except ValueError:
+            mechanism = options.mechanism
     shifts = {}
     for item in options.shift:
         name, sep, value = item.rpartition('=')
@@ -174,6 +191,8 @@ def explain(setup_file, options, parser):
             parser.error('--point needs %d values (%s)'
                          % (len(model.descriptor_names),
                             ', '.join(model.descriptor_names)))
+        if 'summary' in parts:
+            sections.append(str(explainer.summarize()))
         if 'equations' in parts:
             sections.append('Rate equations\n\n' + '\n\n'.join(
                 str(eq) for eq in explainer.rate_equations()))
@@ -184,6 +203,19 @@ def explain(setup_file, options, parser):
         if 'tof' in parts:
             sections.append(str(explainer.explain_tof(
                 point, gases=options.gas or None, **what_if)))
+        if 'path' in parts:
+            sections.append(str(explainer.energy_path(point, mechanism)))
+        if options.plot:
+            import matplotlib
+            matplotlib.use('Agg')
+            import matplotlib.pyplot as plt
+            fig, axes = plt.subplots(1, 2, figsize=(14, 5.5))
+            explainer.plot_corrections(point, ax=axes[0])
+            explainer.plot_energy_path(point, mechanism, ax=axes[1])
+            fig.tight_layout()
+            fig.savefig(options.plot, dpi=150)
+            plt.close(fig)
+            sys.stderr.write('Saved %s\n' % options.plot)
     rule = '\n\n' + '=' * 72 + '\n\n'
     return rule.join(sections)
 

@@ -14,23 +14,30 @@ Give it the ``.log`` file of a finished run (with its data file, e.g.
 (``.mkm``) file is run first, which solves the whole model and writes its
 ``.log`` and data files as usual.
 
-Without further options it prints four sections, separated by lines of
+Without further options it prints five sections, separated by lines of
 ``=``:
 
-1. the rate equations of every step (``--equations``),
-2. the free energy of every species, correction by correction
+1. a summary of the corrections, settings, transition-state energies and
+   prefactors of the whole model (``--summary``),
+2. the rate equations of every step (``--equations``),
+3. the free energy of every species, correction by correction
    (``--corrections``),
-3. every step of the rate calculation (``--rates``),
-4. the turnover frequency of each gas, step by step (``--tof``).
+4. every step of the rate calculation (``--rates``),
+5. the turnover frequency of each gas, step by step (``--tof``).
+
+``--path`` adds the electronic and free energies along a mechanism, and
+``--plot=FILE`` saves a figure with the correction and energy-path plots
+of :doc:`explaining_free_energies`.
 
 Select sections with these options, e.g.
 
 .. code:: bash
 
     catmap explain CO_oxidation.log --point=1.0,1.75 --tof --gas=CO2_g
-    catmap explain CO_oxidation.log --equations
+    catmap explain CO_oxidation.log --summary --equations
+    catmap explain CO_oxidation.log --point=1.0,1.75 --path --plot=explain.png
 
-``--point`` is required except for ``--equations`` on its own. Use
+``--point`` is required except for ``--summary`` and ``--equations``. Use
 ``--point=-1,1.75`` (with ``=``) for negative values.
 
 Options
@@ -39,8 +46,16 @@ Options
 ``--point=X,Y``
     The descriptor point, one value per descriptor.
 
-``--equations``, ``--corrections``, ``--rates``, ``--tof``
-    The sections to print (default: all).
+``--summary``, ``--equations``, ``--corrections``, ``--rates``, ``--tof``, ``--path``
+    The sections to print (default: all but ``--path``).
+
+``--mechanism=M``
+    With ``--path`` or ``--plot``: a name from ``rxn_mechanisms`` or
+    1-based steps, e.g. ``--mechanism=1,1,2,3,3`` (default: the model's
+    first mechanism, or all steps).
+
+``--plot=FILE``
+    Save the correction and energy-path plots at ``--point`` to FILE.
 
 ``--gas=NAME``
     With ``--tof``, only this gas. Repeat for several gases.

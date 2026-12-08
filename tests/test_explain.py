@@ -522,7 +522,7 @@ def test_cli_explain(co_log, capsys):
         assert 'Rate equations' in out and 'Step 2:' in out
         cli.main('explain CO_oxidation.log --point=1.0,1.75')
         out = capsys.readouterr().out
-        for header in ['Rate equations', 'Free energies at',
+        for header in ['Model summary', 'Rate equations', 'Free energies at',
                        'Rates at', 'Turnover frequencies at']:
             assert header in out
         for bad in ['--rates', '--point=1 --rates', '--point=a,b --rates',
@@ -541,3 +541,131 @@ def test_unsolvable_point_error(tmp_path):
     assert [1.0, 1.75] not in solved   # the mapper failed here too
     with pytest.raises(ValueError, match='could not solve the steady state'):
         _quiet(ModelExplainer(m).explain_rates, [1.0, 1.75])
+
+
+def test_summarize(co_model):
+    summary = _quiet(ModelExplainer(co_model).summarize)
+    modes = [(s.category, s.mode, s.automatic) for s in summary.stages]
+    assert modes == [('gas', 'shomate_gas', False),
+                     ('adsorbate', 'frozen_adsorbate', False),
+                     ('pressure', 'static_pressure', False)]
+    gas, _, pressure = summary.stages
+    assert gas.parameters['temperature'] == co_model.temperature
+    assert pressure.parameters['gas_pressures'] == dict(
+        zip(co_model.gas_names, map(float, co_model.gas_pressures)))
+    ts = dict(summary.transition_states)
+    assert set(ts) == set(co_model.transition_state_names)
+    assert ts['O-CO_s'].startswith('scaling: ')
+    steps = sorted(i for _, s in summary.prefactors for i in s)
+    assert steps == list(range(len(co_model.elementary_rxns)))
+    assert summary.beta == {}
+    text = str(summary)
+    for header in ['Model summary', 'Thermodynamic corrections',
+                   'Transition-state energies', 'Rate constants',
+                   'gas_pressures', 'CO_g = 1']:
+        assert header in text
+
+
+def test_summarize_electrochemical(tmp_path):
+    model = build_model('HER', tmp_path)
+    summary = _quiet(ModelExplainer(model).summarize)
+    echem = [s for s in summary.stages if s.category == 'electrochemical']
+    assert echem[0].mode == model.electrochemical_thermo_mode
+    # hbond_electrochemical builds on simple_electrochemical, so its
+    # settings are listed too
+    assert echem[0].parameters['voltage'] == model.voltage
+    assert echem[0].parameters['beta'] == model.beta
+    assert summary.beta['default'] == model.beta
+    missing = dict(summary.missing_frequencies)
+    assert 'pe-H_s' in missing and 'average' in missing['pe-H_s']
+    assert 'beta (electrochemical symmetry factor)' in str(summary)
+
+
+def test_energy_path(co_model):
+    explainer = ModelExplainer(co_model)
+    point = [1.0, 1.75]
+    path = _quiet(explainer.energy_path, point)
+    assert path.name == 'all steps'
+    free = co_model.scaler.get_free_energies(point)
+    E = dict(co_model._electronic_energy_dict)
+    previous = path.levels[0]
+    assert (previous.E, previous.G) == (0.0, 0.0)
+    i = 1
+    for n, rxn in enumerate(co_model.elementary_rxns):
+        dG, Ga = co_model.get_rxn_energy(rxn, free)
+        dE, _ = co_model.get_rxn_energy(rxn, E)
+        if len(rxn) == 3:
+            ts = path.levels[i]
+            assert ts.kind == 'TS' and ts.step == n
+            # the model's barrier, including the cap
+            assert math.isclose(ts.G - previous.G, Ga, abs_tol=1e-9)
+            i += 1
+        state = path.levels[i]
+        assert state.kind == 'state' and state.step == n
+        assert math.isclose(state.G - previous.G, dG, abs_tol=1e-9)
+        assert math.isclose(state.E - previous.E, dE, abs_tol=1e-9)
+        previous = state
+        i += 1
+    # a step and its reverse come back to the start
+    back = _quiet(explainer.energy_path, point, [1, -1])
+    assert math.isclose(back.levels[-1].G, 0, abs_tol=1e-12)
+    assert back.levels[-1].reverse
+    for bad in ([0], [9], 'terraces'):
+        with pytest.raises(ValueError):
+            explainer.energy_path(point, bad)
+    assert 'Energy path' in str(path)
+
+
+def test_energy_path_capped(tmp_path):
+    model = build_model('HER', tmp_path)
+    path = _quiet(ModelExplainer(model).energy_path, [1.0, 3.0])
+    capped = [l for l in path.levels if l.capped]
+    assert [l.label for l in capped] == ['H-H_s + s']
+    assert 'G_TS capped' in str(path)
+
+
+def test_plots(co_model, tmp_path):
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    explainer = ModelExplainer(co_model)
+    point = [1.0, 1.75]
+    ax = _quiet(explainer.plot_corrections, point)
+    analysis = explainer.explain_corrections(point)
+    shown = [s for s in analysis.species
+             if s.G is not None and s.kind != 'site']
+    n_terms = sum(1 for s in shown for t in s.terms
+                  if not t.superseded and t.value)
+    assert len(ax.patches) == n_terms
+    assert len(ax.get_yticklabels()) == len(shown)
+    ax.figure.savefig(tmp_path / 'corrections.png')
+    plt.close(ax.figure)
+    ax = _quiet(explainer.plot_energy_path, point)
+    path = explainer.energy_path(point)
+    states = [l for l in path.levels if l.kind == 'state']
+    assert len(ax.get_xticks()) == len(states)
+    ax.figure.savefig(tmp_path / 'path.png')
+    plt.close(ax.figure)
+
+
+def test_cli_summary_path_plot(co_log, capsys):
+    from catmap import cli
+    cwd = os.getcwd()
+    os.chdir(co_log)
+    try:
+        cli.main('explain CO_oxidation.log --summary')
+        out = capsys.readouterr().out
+        assert out.startswith('Model summary') and 'Rates at' not in out
+        cli.main('explain CO_oxidation.log --point=1.0,1.75 --path '
+                 '--mechanism=1,2,3')
+        out = capsys.readouterr().out
+        assert 'Energy path steps [1, 2, 3]' in out
+        cli.main('explain CO_oxidation.log --point=1.0,1.75 '
+                 '--plot=explain.png')
+        assert os.path.getsize('explain.png') > 0
+        assert capsys.readouterr().out.strip() == ''
+        with pytest.raises(SystemExit):
+            cli.main('explain CO_oxidation.log --plot=x.png')
+        capsys.readouterr()
+    finally:
+        os.chdir(cwd)
