@@ -704,3 +704,48 @@ def test_summary_marks_descriptor_settings(tmp_path):
     assert echem[0].parameters['voltage'].startswith('descriptor')
     assert echem[0].parameters['temperature'].startswith('descriptor')
     assert '  temperature      descriptor' in str(summary)
+
+
+def test_docs_example_gc_interactions(tmp_path):
+    """The numbers on docs/source/topics/explain_example.rst come from
+    tutorials/explaining_models; keep them in step."""
+    src = TUTORIALS / 'explaining_models'
+    for f in ['alkaline_HER_gc.mkm', 'input.txt']:
+        shutil.copy(src / f, tmp_path)
+    cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            m = ReactionModel(setup_file='alkaline_HER_gc.mkm')
+            m.run()
+    finally:
+        os.chdir(cwd)
+    explainer = ModelExplainer(m)
+    point = [-1.0, 300.0]
+    corrections = _quiet(explainer.explain_corrections, point)
+    rates = _quiet(explainer.explain_rates, point)
+    tof = _quiet(explainer.explain_tof, point, gases=['H2_g'])
+    what_if = _quiet(explainer.explain_tof, point, gases=['H2_g'],
+                     energy_shifts={'H_s': 0.1}, resolve=True)
+    path = _quiet(explainer.energy_path, point, [1, 1, 2])
+    doc = (Path(__file__).parent.parent / 'docs' / 'source' / 'topics' /
+           'explain_example.rst').read_text()
+    for quoted in [
+            'electrochemical: grand_canonical                -0.150',
+            'electrochemical: grand_canonical                +0.800',
+            'H_s              adsorbate             0.000  (+0.490 from '
+            'interactions)   theta = 0.4952',
+            'H2O-ele_s        transition state      1.345  (+0.245 from '
+            'interactions)',
+            '= 5.002e+06 - 794.1 = 5.001e+06 1/s',
+            '= 1.533e+12 - 1.533e+12 = 2.501e+06 1/s',
+            'H2_g: TOF(H2_g) = + r[1] = 2.501e+06 1/s',
+            '1     H2_g + s + s                           0.000    -0.452'
+            '    -0.452']:
+        assert quoted in doc, quoted
+        assert any(quoted in str(r) for r in
+                   (corrections, rates, tof, path)), quoted
+    assert 'TOF(H2_g) = + r[1] = 1.72e+07 1/s' in str(what_if)
+    shifted = _quiet(explainer.explain_rates, point,
+                     energy_shifts={'H_s': 0.1}, resolve=True)
+    assert '0.4477' in str(shifted) and 'G_af = 0.298 eV' in str(shifted)
