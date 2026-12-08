@@ -411,6 +411,16 @@ class ReactionModel:
         locs = defaults
         with open(setup_file, 'rb') as f:
             source = f.read()
+        # the mpf(...) values in a log file are parsed at the current mpmath
+        # precision, so set the model's precision (as setup does) first;
+        # otherwise solutions are truncated to 15 digits on reloading
+        if b'mpf(' in source:
+            import mpmath
+            match = re.search(rb'^decimal_precision\s*=\s*(\d+)', source,
+                              re.M)
+            digits = int(match.group(1)) if match else \
+                defaults['decimal_precision']
+            mpmath.mp.dps = max(mpmath.mp.dps, digits + 25)
         exec(compile(source, '<string>', 'exec'), globs, locs)
         for var in locs.keys():
             if var in self._classes:
@@ -1181,7 +1191,12 @@ class ReactionModel:
                     header += attr + ' = ' + 'None\n\n'
             else:
                 header += attr + ' = ' + 'None\n\n'
-        exec(self._log_imports) #needed for testing evaluation of log file
+        # namespace for test-evaluating each line of the log file. It must
+        # be an explicit dict: since Python 3.13 names that exec() defines
+        # in a function's locals are not visible to the next exec() call,
+        # so lines containing mpf(...) or array(...) were silently dropped
+        log_namespace = dict(globals())
+        exec(self._log_imports, log_namespace)
         #load in pickled data at the beginning
         header += 'binary_data = ' + 'pickle.load(open("' + \
                                                 self.data_file +'","rb"))\n\n'
@@ -1195,7 +1210,12 @@ class ReactionModel:
                     not callable(getattr(self,attr)) and
                     attr not in self._classes and
                     not inspect.ismodule(getattr(self,attr))):
-                val = repr(getattr(self,attr))
+                # numpy arrays print 8 significant digits by default, so a
+                # re-loaded model would get rounded coefficients; print
+                # every digit needed to read the same numbers back
+                with np.printoptions(precision=17, floatmode='unique',
+                                     threshold=sys.maxsize):
+                    val = repr(getattr(self,attr))
                 new_line = ''
                 if attr not in self._pickle_attrs:
                     new_line = attr + ' = '+ val+ '\n\n'
@@ -1205,10 +1225,20 @@ class ReactionModel:
                     try:
                         if 'binary_data[' not in new_line:
                             #pickled data fails since it is saved after logfile
-                            exec(new_line)
+                            exec(new_line, log_namespace)
                             header+= new_line
                     except:
                         self.log('header_fail',save_txt = new_line)
+        # the interaction response function is given by name but replaced
+        # by the bound method at setup, so the loop above (which skips
+        # callables) would leave it out and a re-loaded model would fall
+        # back to the default response
+        response = getattr(self, 'interaction_response_function', None)
+        name = getattr(response, '__name__', '')
+        if callable(response) and name.endswith('_response') and \
+                'Interactions.' in getattr(response, '__qualname__', ''):
+            header += "interaction_response_function = '%s'\n\n" % \
+                name[:-len('_response')]
         return header
 
     def _token(self):
