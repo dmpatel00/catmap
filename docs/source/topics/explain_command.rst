@@ -38,7 +38,7 @@ Select sections with these options, e.g.
     catmap explain CO_oxidation.log --point=1.0,1.75 --path --plot=explain.png
 
 ``--point`` is required except for ``--summary`` and ``--equations``. Use
-``--point=-1,1.75`` (with ``=``) for negative values.
+``--point=-1.0,1.75`` (with ``=``) for negative values.
 
 Options
 -------
