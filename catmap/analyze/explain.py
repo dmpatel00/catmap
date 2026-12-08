@@ -647,7 +647,10 @@ class ModelSummary:
                if self.resolution is not None else ''))
         lines.append('  energies         %s' % self.scaler)
         lines.append('  solver           %s' % self.solver)
-        lines.append('  temperature      %s K' % _fmt(self.temperature))
+        if 'temperature' in self.descriptor_names:
+            lines.append('  temperature      descriptor')
+        else:
+            lines.append('  temperature      %s K' % _fmt(self.temperature))
         lines.append('  interactions     %s' % self.interaction_model)
         lines += ['', 'Thermodynamic corrections, in the order applied:']
         for st in self.stages:
@@ -1501,6 +1504,10 @@ class ModelExplainer:
                     for k, v in self._mode_parameters(name, seen).items():
                         params.setdefault(k, v)
                 continue
+            if name in model.descriptor_names:
+                # its value is whatever point was evaluated last
+                params[name] = 'descriptor (varies over the map)'
+                continue
             if name == 'gas_pressures':
                 pressures = getattr(model, 'gas_pressures', None)
                 if pressures is not None:
@@ -1740,12 +1747,19 @@ class ModelExplainer:
                     if s.G is not None and s.kind != 'site']
         else:
             rows = [analysis.get(name) for name in species]
-        categories = []
+        categories = []    # only those that draw a bar
         for s in rows:
             for t in s.terms:
-                if not t.superseded and t.category not in categories:
+                if not t.superseded and t.value and \
+                        t.category not in categories:
                     categories.append(t.category)
-        colors = dict(zip(categories, get_colors(len(categories))))
+        # the same color for a category in every plot
+        fixed = ['gas', 'adsorbate', 'electrochemical', 'pressure', 'other']
+        palette = get_colors(len(fixed) + len(categories))
+        extra = [c for c in categories if c not in fixed]
+        colors = {c: palette[fixed.index(c)] if c in fixed
+                  else palette[len(fixed) + extra.index(c)]
+                  for c in categories}
         with style_context('default'):
             if ax is None:
                 fig, ax = plt.subplots(figsize=(7, 0.35 * len(rows) + 1.4))
