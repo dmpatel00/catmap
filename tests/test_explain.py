@@ -637,6 +637,9 @@ def test_plots(co_model, tmp_path):
     n_terms = sum(1 for s in shown for t in s.terms
                   if not t.superseded and t.value)
     assert len(ax.patches) == n_terms
+    # frozen_adsorbate adds nothing, so it gets no legend entry
+    labels = [t.get_text() for t in ax.get_legend().get_texts()]
+    assert labels == ['gas', 'G - E']
     assert len(ax.get_yticklabels()) == len(shown)
     ax.figure.savefig(tmp_path / 'corrections.png')
     plt.close(ax.figure)
@@ -691,3 +694,13 @@ def test_report_numbers_keep_decimals(co_model):
         _quiet(explainer.explain_tof, [1, 2])])
     assert 'O_s = 1.0, CO_s = 2.0' in text and '= 1, ' not in text
     assert 'T = 500.0 K' in text and '[-1.0, 3.0]' in text
+
+
+def test_summary_marks_descriptor_settings(tmp_path):
+    from test_echem_species import ALKALINE, run
+    model = run(tmp_path, ALKALINE, 'input.mkm')   # voltage, temperature
+    summary = _quiet(ModelExplainer(model).summarize)
+    echem = [s for s in summary.stages if s.mode == 'simple_electrochemical']
+    assert echem[0].parameters['voltage'].startswith('descriptor')
+    assert echem[0].parameters['temperature'].startswith('descriptor')
+    assert '  temperature      descriptor' in str(summary)
