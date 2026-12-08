@@ -1,0 +1,144 @@
+Explaining Where the Free Energies Come From
+============================================
+
+The free energy CatMAP uses for each gas, adsorbate and transition state
+is the electronic (formation) energy from the scaler plus a series of
+thermodynamic corrections: thermal corrections for gases and adsorbates,
+electrochemical shifts, hydrogen electrode references and so on, applied
+one after another by ``ThermoCorrections``.
+``ModelExplainer.explain_corrections`` lists what each of those stages
+contributed at a descriptor point, so you can see exactly which
+corrections were applied and how large they are.
+
+.. code:: python
+
+    from catmap.analyze import ModelExplainer
+
+    explainer = ModelExplainer(model)       # after model.run()
+    analysis = explainer.explain_corrections([1.0, 1.75])
+    print(analysis)
+
+The rate expressions that use these free energies are explained in
+:doc:`explaining_rates`.
+
+The report
+----------
+
+The report starts with the corrections the model applies, in the order
+they are applied. For the CO oxidation model of
+:doc:`Tutorial 2 <../tutorials/creating_a_microkinetic_model>`:
+
+.. code:: text
+
+    Free energies at O_s = 1, CO_s = 1.75   (T = 500 K)
+
+    Corrections applied, in order:
+      gas              shomate_gas                  Shomate equation: ZPE + dH(T) - T*S(T)
+      adsorbate        frozen_adsorbate             no thermal correction
+      pressure         static_pressure              sets gas pressures from the input (no energy change)
+      (E: electronic/formation energy from the GeneralizedLinearScaler)
+
+Each line is a correction category, the mode (the ``ThermoCorrections``
+method set by ``gas_thermo_mode``, ``adsorbate_thermo_mode``,
+``electrochemical_thermo_mode`` or ``pressure_mode``) and a short
+description. Steps CatMAP performs on its own also appear here, for
+example the computational hydrogen electrode references or the energies
+of generated electrochemical transition states. Only stages that changed
+some energy are listed, plus the pressure mode.
+
+Then, for each species, the terms that make up its free energy:
+
+.. code:: text
+
+    CO_g (gas)
+      E                                                2.740
+      gas: shomate_gas                                -0.817
+          ZPE                                         +0.135
+          thermal enthalpy                            +0.151
+          -T*S                                        -1.103
+      G = E + corrections                              1.923
+
+``G`` is the free energy the model uses; it is always ``E`` plus the
+listed terms. Thermal corrections are split into the zero-point energy,
+the thermal enthalpy (or thermal energy, for adsorbates) and -T*S when the
+mode records those parts.
+
+Electrochemical models show their potential-dependent terms in the same
+way. From the HER tutorial:
+
+.. code:: text
+
+    Free energies at H_s = 1, OH_s = 3   (T = 300 K, U = -0.1, scale = SHE, beta = 0.5)
+
+    pe-H_s (transition state)
+      E                                                1.240
+      adsorbate: harmonic_adsorbate                   +0.079
+          ZPE                                         +0.080
+          thermal enthalpy                            +0.003
+          -T*S                                        -0.004
+      electrochemical: hbond_electrochemical          +0.050
+      G = E + corrections                              1.369
+      ! no vibrational frequencies: the thermal correction is the average of its initial and final states
+
+Some stages set a correction outright instead of adding to it. The
+hydrogen electrode references, double-layer species and generated
+electrochemical transition states work this way. Such a term is marked
+``(replaces earlier terms)``, and the earlier terms of that species are
+shown as ``(superseded)`` and not counted.
+
+Flags
+-----
+
+Lines starting with ``!`` point out what is easy to miss:
+
+- a transition state without vibrational frequencies, whose thermal
+  correction is the average of its initial and final states;
+- frequencies raised to the ``max_entropy_per_mode`` cutoff;
+- a generated electrochemical transition state, with its step, barrier and
+  beta;
+- a part of the correction that was changed outside the stages
+  ``ThermoCorrections`` records (shown as an ``other: unattributed`` term
+  so the sum still matches ``G``). This should not happen with the built-in
+  modes; it points to a custom mode or code that edits the corrections
+  directly.
+
+The report also notes that ideal-gas free energies are at the 1 bar
+standard state (pressures enter the rate expressions instead) and that
+adsorbate-adsorbate interactions are added later, in the rate expressions.
+
+Working with the results
+------------------------
+
+``explain_corrections`` returns a ``CorrectionAnalysis``.
+``analysis.species`` holds a ``SpeciesCorrections`` per species, with
+``E``, ``G``, ``correction``, ``flags`` and ``terms``. Each term
+(``CorrectionTerm``) has ``category``, ``mode``, ``value`` (eV),
+``replaced``, ``superseded`` and ``parts``. ``analysis.get('CO_g')``
+returns one species.
+
+For tables:
+
+.. code:: python
+
+    import pandas as pd
+    # one row per species: E, the total of each correction category, G
+    wide = pd.DataFrame(analysis.species_rows())
+    # one row per species and term (and ZPE/enthalpy/-T*S part)
+    long = pd.DataFrame(analysis.as_rows())
+
+How it works
+------------
+
+While ``ThermoCorrections.get_thermodynamic_corrections`` runs, it records
+which corrections each stage changed and by how much
+(``model._correction_components``), and the ZPE, enthalpy and entropy the
+thermal modes stored. Recording does not change any correction.
+``explain_corrections`` reads this record, so it reports what the model
+computed rather than recomputing it. The thermal modes store their
+enthalpy with or without the ZPE depending on the mode, so the split
+into parts is only shown when it adds up to the mode's total.
+
+The electronic energies come from the scaler. With the
+``GeneralizedLinearScaler`` they follow from the descriptors through the
+scaling relations, and transition state energies from their scaling
+relations; this breakdown does not yet show those relations.

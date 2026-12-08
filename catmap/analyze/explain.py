@@ -1,10 +1,12 @@
-"""Explain how CatMAP calculates rates.
+"""Explain how CatMAP calculates free energies and rates.
 
 ``ModelExplainer`` turns the compiled model functions into readable
 equations (with species names instead of indices) and evaluates every
 intermediate quantity of the rate calculation at a descriptor point:
 initial, transition and final state free energies, barriers, prefactors,
-rate constants, and forward and reverse rates.
+rate constants, and forward and reverse rates. ``explain_corrections``
+breaks each free energy down into the electronic energy and the
+contribution of every thermodynamic correction.
 
 The numbers come from the same compiled ``rate_constants`` and
 ``elementary_rates`` functions the solver uses, so they are what the model
@@ -18,6 +20,7 @@ Example::
         print(eq)
     analysis = explainer.explain_rates([1.0, 1.75])
     print(analysis)
+    print(explainer.explain_corrections([1.0, 1.75]))
 """
 import re
 import warnings
@@ -25,7 +28,8 @@ from dataclasses import dataclass, field
 
 import catmap.model as _model_module
 
-__all__ = ['ModelExplainer', 'StepEquations', 'StepRate', 'RateAnalysis']
+__all__ = ['ModelExplainer', 'StepEquations', 'StepRate', 'RateAnalysis',
+           'CorrectionTerm', 'SpeciesCorrections', 'CorrectionAnalysis']
 
 _STATE_LINE = re.compile(r'^\s*(G_IS|G_TS|G_FS)\[(\d+)\]\s*=\s*(.+?)\s*$')
 _RATE_LINE = re.compile(r'^\s*r\[(\d+)\]\s*=\s*(.+?)\s*$')
@@ -41,6 +45,25 @@ def _fmt(x, digits=4):
     except ImportError:  # pragma: no cover
         pass
     return '%.*g' % (digits, float(x))
+
+
+def _thermal_parts(value, terms, T, tol=1e-6):
+    """Split a thermal correction into ZPE, thermal enthalpy and -T*S.
+
+    Modes store the enthalpy either without the ZPE (harmonic_adsorbate,
+    shomate_*) or including it (ideal_gas); the convention that reproduces
+    the mode's total is used. Returns None if neither does."""
+    try:
+        zpe, H, S = float(terms['ZPE']), float(terms['H']), float(terms['S'])
+    except (TypeError, ValueError, KeyError):
+        return None
+    if abs(zpe + H - T * S - value) < tol:
+        thermal = H
+    elif abs(H - T * S - value) < tol:
+        thermal = H - zpe
+    else:
+        return None
+    return [('ZPE', zpe), ('thermal enthalpy', thermal), ('-T*S', -T * S)]
 
 
 def _rxn_text(rxn):
@@ -226,6 +249,186 @@ class RateAnalysis:
                           % (s['name'], s['kind'], g, extra)).rstrip())
         for step in self.steps:
             lines += ['', str(step)]
+        return '\n'.join(lines)
+
+
+# Short descriptions of the correction modes for reports. Modes not listed
+# are described by the first line of their docstring.
+MODE_DESCRIPTIONS = {
+    'ideal_gas': 'ideal gas (ASE IdealGasThermo) at 1 bar: ZPE + thermal '
+                 'enthalpy - T*S',
+    'shomate_gas': 'Shomate equation: ZPE + dH(T) - T*S(T)',
+    'shomate_adsorbate': 'Shomate equation: ZPE + dH(T) - T*S(T)',
+    'fixed_entropy_gas': 'ZPE - T*S with a fixed entropy',
+    'frozen_fixed_entropy_gas': '-T*S with a fixed entropy (no ZPE)',
+    'zero_point_gas': 'zero-point energy only',
+    'zero_point_adsorbate': 'zero-point energy only',
+    'frozen_gas': 'no thermal correction',
+    'frozen_adsorbate': 'no thermal correction',
+    'fixed_enthalpy_entropy_gas': 'ZPE, enthalpy and entropy from the input',
+    'fixed_enthalpy_entropy_adsorbate': 'ZPE, enthalpy and entropy from the '
+                                        'input',
+    'harmonic_adsorbate': 'harmonic oscillator (ASE HarmonicThermo): ZPE + '
+                          'thermal energy - T*S',
+    'hindered_adsorbate': 'hindered translator / rotor (ASE HinderedThermo)',
+    'simple_electrochemical': '-U per proton-electron pair or electron; '
+                              'electrochemical TS: -U + beta*(U - U_ref)',
+    'hydrogen_electrode': 'computational hydrogen electrode: G(H+ + e-) = '
+                          '1/2 G(H2_g) (- kB*T*ln(10)*pH vs SHE); '
+                          'G(OH- - e-) = G(H2O_g) - G(H+ + e-)',
+    'double_layer_henry': 'double-layer species: G(gas) + kB*T*ln(55/kH)',
+    'generate_echem_TS_energies': 'electrochemical TS: G_TS = G_FS + barrier '
+                                  '+ (1 - beta)*(G_IS - G_FS)',
+    'grand_canonical': 'grand-canonical DFT: p(U_SHE - U_ref) - p(0) from '
+                       'gc_params',
+    'static_pressure': 'sets gas pressures from the input (no energy '
+                       'change)',
+    'concentration_pressure': 'sets gas pressures from concentrations (no '
+                              'energy change)',
+    'approach_to_equilibrium_pressure': 'sets product pressures from the '
+                                        'approach to equilibrium',
+}
+
+_THERMAL_TS_AVERAGING = ('harmonic_adsorbate', 'hindered_adsorbate',
+                         'zero_point_adsorbate', 'shomate_adsorbate')
+
+
+@dataclass
+class CorrectionTerm:
+    """One stage's contribution to a species' free energy (eV).
+
+    ``replaced``: the stage set the correction to ``value`` outright, so
+    earlier terms of this species are ``superseded`` and do not count.
+    ``parts``: (label, eV) split into ZPE, thermal enthalpy and -T*S when
+    the mode records them consistently, otherwise None.
+    """
+    category: str
+    mode: str
+    value: float
+    replaced: bool = False
+    superseded: bool = False
+    parts: list = None
+
+    @property
+    def description(self):
+        return MODE_DESCRIPTIONS.get(self.mode, '')
+
+
+@dataclass
+class SpeciesCorrections:
+    """Free energy of one species: G = E + sum of the counted terms."""
+    name: str
+    kind: str
+    E: float           # electronic (formation) energy from the scaler
+    terms: list        # CorrectionTerm, in the order they were applied
+    G: float           # free energy used by the model (None if not used)
+    flags: list = field(default_factory=list)
+
+    @property
+    def correction(self):
+        return sum(t.value for t in self.terms if not t.superseded)
+
+
+@dataclass
+class CorrectionAnalysis:
+    """Result of ``ModelExplainer.explain_corrections`` at one point."""
+    descriptors: list
+    descriptor_names: list
+    temperature: float
+    modes: list        # (category, mode) active in the model
+    conditions: dict   # voltage, pH, ... when relevant
+    species: list      # SpeciesCorrections
+    notes: list = field(default_factory=list)
+    descriptions: dict = field(default_factory=dict)   # mode -> text
+
+    def get(self, name):
+        for s in self.species:
+            if s.name == name:
+                return s
+        raise KeyError(name)
+
+    def as_rows(self):
+        """Long format: one dict per species and term."""
+        rows = []
+        for s in self.species:
+            rows.append(dict(species=s.name, kind=s.kind,
+                             category='electronic', mode=self._scaler,
+                             part='', value=s.E, counted=True))
+            for t in s.terms:
+                if t.parts:
+                    for label, v in t.parts:
+                        rows.append(dict(species=s.name, kind=s.kind,
+                                         category=t.category, mode=t.mode,
+                                         part=label, value=v,
+                                         counted=not t.superseded))
+                else:
+                    rows.append(dict(species=s.name, kind=s.kind,
+                                     category=t.category, mode=t.mode,
+                                     part='', value=t.value,
+                                     counted=not t.superseded))
+        return rows
+
+    def species_rows(self):
+        """Wide format: one dict per species with E, each correction
+        category and G."""
+        rows = []
+        cats = []
+        for c, _ in self.modes:
+            if c not in cats:
+                cats.append(c)
+        for s in self.species:
+            row = dict(species=s.name, kind=s.kind, E=s.E)
+            for c in cats:
+                row[c] = 0.0
+            for t in s.terms:
+                if not t.superseded:
+                    row[t.category] = row.get(t.category, 0.0) + t.value
+            row['correction'] = s.correction
+            row['G'] = s.G
+            row['flags'] = '; '.join(s.flags)
+            rows.append(row)
+        return rows
+
+    _scaler = 'scaler'
+
+    def __str__(self):
+        point = ', '.join('%s = %s' % (n, _fmt(v))
+                          for n, v in zip(self.descriptor_names,
+                                          self.descriptors))
+        lines = ['Free energies at %s   (T = %s K%s)'
+                 % (point, _fmt(self.temperature),
+                    ''.join(', %s = %s' % (k, v if isinstance(v, str)
+                                           else _fmt(v))
+                            for k, v in self.conditions.items())),
+                 '', 'Corrections applied, in order:']
+        for category, mode in self.modes:
+            desc = self.descriptions.get(mode, '')
+            lines.append('  %-16s %-28s %s' % (category, mode, desc))
+        lines += ['  (E: electronic/formation energy from the %s)'
+                  % self._scaler]
+        for n in self.notes:
+            lines.append('  * ' + n)
+        for s in self.species:
+            lines += ['', '%s (%s)' % (s.name, s.kind)]
+            lines.append('  %-44s %9.3f' % ('E', s.E))
+            for t in s.terms:
+                label = '%s: %s' % (t.category, t.mode)
+                if t.superseded:
+                    lines.append('  %-44s %9.3f   (superseded)'
+                                 % (label, t.value))
+                    continue
+                note = '   (replaces earlier terms)' if t.replaced else ''
+                lines.append('  %-44s %+9.3f%s' % (label, t.value, note))
+                shown = [(pl, v) for pl, v in (t.parts or [])
+                         if abs(v) >= 5e-4]
+                if len(shown) > 1:
+                    for plabel, v in shown:
+                        lines.append('      %-40s %+9.3f' % (plabel, v))
+            if s.G is None:
+                lines.append('  %-44s %9s   (species not used)' % ('G', '-'))
+            else:
+                lines.append('  %-44s %9.3f' % ('G = E + corrections', s.G))
+            lines += ['  ! ' + f for f in s.flags]
         return '\n'.join(lines)
 
 
@@ -579,6 +782,164 @@ class ModelExplainer:
         finally:
             for a, v in saved.items():
                 setattr(model, a, v)
+
+    # ------------------------------------------------------- corrections
+    def explain_corrections(self, descriptors):
+        """Break every free energy at a point down into its parts.
+
+        For each gas, adsorbate, transition state and site, the free energy
+        G used by the model is the electronic (formation) energy E from the
+        scaler plus the thermodynamic corrections. This lists the
+        contribution of every correction stage in the order
+        ``ThermoCorrections`` applied them (gas, adsorbate, electrochemical
+        and pressure modes, hydrogen electrode references, ...), and splits
+        thermal corrections into ZPE, thermal enthalpy and -T*S where the
+        mode records them. Adsorbate-adsorbate interactions are not part of
+        these free energies; see ``explain_rates``.
+
+        :param descriptors: Point in descriptor space.
+        :returns: ``CorrectionAnalysis``; ``print()`` it for a report, or
+            use ``species_rows()`` / ``as_rows()`` for tables.
+        """
+        model = self.model
+        descriptors = list(descriptors)
+        free = model.scaler.get_free_energies(descriptors)
+        electronic = model._electronic_energy_dict
+        corrections = model._correction_dict
+        components = getattr(model, '_correction_components', None) or []
+        T = float(model.temperature)
+
+        # stages that changed an energy, plus the pressure mode (which
+        # sets the pressures used in the rate expressions)
+        modes = [(c['category'], c['mode']) for c in components
+                 if c['changes'] or c['category'] == 'pressure']
+        seen = set()
+        modes = [m for m in modes if not (m in seen or seen.add(m))]
+
+        idx = model.index_map()
+        n_ads = len(model.adsorbate_names)
+        order = ([(g, 'gas') for g in idx['gas']] +
+                 [(a, 'adsorbate' if i < n_ads else 'transition state')
+                  for i, a in enumerate(idx['surface_species'])] +
+                 [(st, 'site') for st in idx['site'] if st != 'g'])
+        species = []
+        for name, kind in order:
+            if name not in electronic:
+                continue
+            terms = []
+            for comp in components:
+                change = comp['changes'].get(name)
+                if change is None:
+                    continue
+                if change['replaced']:
+                    for t in terms:
+                        t.superseded = True
+                    value = float(change['value'])
+                else:
+                    value = float(change['delta'])
+                term = CorrectionTerm(category=comp['category'],
+                                      mode=comp['mode'], value=value,
+                                      replaced=change['replaced'])
+                if name in comp['terms'] and not change['replaced']:
+                    term.parts = _thermal_parts(value, comp['terms'][name], T)
+                terms.append(term)
+            if name in free:
+                G = float(free[name])
+            elif kind == 'site':
+                G = 0.0   # site_energies default to 0 in the rate expressions
+            else:
+                G = None
+            entry = SpeciesCorrections(
+                name=name, kind=kind, E=float(electronic[name]),
+                terms=terms, G=G)
+            total = corrections.get(name)
+            if total is not None:
+                missing = float(total) - entry.correction
+                if abs(missing) > 1e-9:
+                    entry.terms.append(CorrectionTerm(
+                        category='other', mode='unattributed',
+                        value=missing))
+                    entry.flags.append(
+                        '%.3f eV of the correction was changed outside the '
+                        'recorded stages' % missing)
+            elif G is None:
+                entry.flags.append('no thermodynamic correction, so the '
+                                   'model does not use this species')
+            entry.flags += self._species_flags(name, kind, terms)
+            species.append(entry)
+
+        conditions = {}
+        if 'electrochemical' in getattr(model, 'thermodynamic_corrections',
+                                        []):
+            for key, attr in (('U', 'voltage'), ('pH', 'pH'),
+                              ('scale', 'potential_reference_scale'),
+                              ('beta', 'beta')):
+                value = getattr(model, attr, None)
+                if value is not None:
+                    conditions[key] = value
+        notes = []
+        if getattr(model, 'gas_thermo_mode', None) == 'ideal_gas':
+            notes.append('gas free energies are at the 1 bar standard state; '
+                         'pressures enter the rate expressions')
+        if model.adsorbate_interaction_model not in (None, 'ideal'):
+            notes.append('adsorbate-adsorbate interactions are added on top '
+                         'of these free energies in the rate expressions '
+                         '(see explain_rates)')
+        analysis = CorrectionAnalysis(
+            descriptors=descriptors,
+            descriptor_names=list(model.descriptor_names),
+            temperature=T, modes=modes, conditions=conditions,
+            species=species, notes=notes)
+        analysis._scaler = type(model.scaler).__name__
+        for _, mode in modes:
+            analysis.descriptions[mode] = self._describe_mode(mode)
+        return analysis
+
+    def _describe_mode(self, mode):
+        if mode in MODE_DESCRIPTIONS:
+            return MODE_DESCRIPTIONS[mode]
+        doc = getattr(getattr(self.model.thermodynamics, mode, None),
+                      '__doc__', None) or ''
+        text = ' '.join(doc.split())
+        return text.split('. ')[0].rstrip('.')[:90]
+
+    def _species_flags(self, name, kind, terms):
+        model = self.model
+        flags = []
+        modes = [t.mode for t in terms]
+        if kind == 'transition state' and \
+                not model.frequency_dict.get(name) and \
+                any(m in _THERMAL_TS_AVERAGING for m in modes):
+            flags.append('no vibrational frequencies: the thermal correction '
+                         'is the average of its initial and final states')
+        if 'generate_echem_TS_energies' in modes:
+            try:
+                step, barrier = name.split('_')[0].split('-')[1:3]
+                step = int(step)
+                beta = model.rxn_options_dict['beta'].get(step, model.beta)
+                flags.append(
+                    'generated transition state of step %d (%s): barrier '
+                    '%s eV, beta = %s, from the pH-independent free '
+                    'energies of its initial and final states'
+                    % (step, _rxn_text(model.elementary_rxns[step]),
+                       barrier, float(beta)))
+            except (ValueError, IndexError, KeyError, AttributeError):
+                pass
+        if 'harmonic_adsorbate' in modes and \
+                getattr(model, 'max_entropy_per_mode', None):
+            cutoffs = getattr(model, '_freq_cutoffs', {}) or {}
+            nu_min = cutoffs.get(float(model.temperature))
+            if nu_min is not None:
+                try:
+                    nu_min = float(nu_min[0])
+                except (TypeError, IndexError):
+                    nu_min = float(nu_min)
+                n = sum(1 for nu in (model.frequency_dict.get(name) or [])
+                        if abs(float(nu) - nu_min) < 1e-12)
+                if n:
+                    flags.append('%d frequencies at the max_entropy_per_mode '
+                                 'cutoff of %.1f meV' % (n, nu_min * 1000))
+        return flags
 
     def _check_against_solver(self, params, coverages, kfs, krs):
         solver = self.model.solver
