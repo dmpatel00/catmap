@@ -53,7 +53,10 @@ def _fmt(x, digits=4):
         return str(int(x))
     try:
         import mpmath
-        if isinstance(x, mpmath.mpf):
+        # beyond the float range only mpmath can print it; otherwise go
+        # through float so that all numbers look alike (2.8e+06)
+        if isinstance(x, mpmath.mpf) and x != 0 and \
+                not 1e-300 < abs(x) < 1e300:
             return mpmath.nstr(x, digits)
     except ImportError:  # pragma: no cover
         pass

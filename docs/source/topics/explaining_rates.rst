@@ -95,7 +95,7 @@ and then evaluates each step:
       prefactor = kB*T/h = 1.042e+13 1/s
       kf = 1.042e+13 1/s   kr = 1.874e+11 1/s
       r  = kf*p(CO_g)*theta(*_s) - kr*theta(CO_s)
-         = 2.797e+6 - 2.797e+6 = 0.05701 1/s
+         = 2.797e+06 - 2.797e+06 = 0.05701 1/s
       r_reverse/r_forward = 1.0
       ! no transition state: G_TS = max(G_IS, G_FS), so the step has no barrier beyond dG
 

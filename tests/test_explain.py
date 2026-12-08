@@ -678,6 +678,8 @@ def test_number_format():
     assert _fmt(1.75) == '1.75' and _fmt(1e-30) == '1e-30'
     assert _fmt(500) == '500' and _fmt(True) == 'True'
     assert _fmt(mpmath.mpf(1)) == '1.0'
+    assert _fmt(mpmath.mpf('2.797e6')) == _fmt(2.797e6) == '2.797e+06'
+    assert _fmt(mpmath.mpf('1e-400')) == '1.0e-400'
     assert _fmt_param({'a': 1.0, 'b': [2, 0.5]}) == 'a = 1.0, b = [2, 0.5]'
 
 
