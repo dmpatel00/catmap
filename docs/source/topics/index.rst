@@ -8,6 +8,7 @@ Topics
   accessing_reformatting_output
   standalone_script
   explaining_rates
+  explaining_free_energies
   thermodynamic_descriptors
   including_adsorbate_adsorbate_interactions
   electrochemistry

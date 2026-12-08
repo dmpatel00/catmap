@@ -283,3 +283,104 @@ def test_tutorial_models(name, tmp_path):
         solved = _quiet(explainer.explain_rates, point,
                         energy_shifts={'H_h': 0.2}, resolve=True)
         assert solved.is_steady_state
+
+
+# ------------------------------------------------- explain_corrections
+
+def _check_corrections(model, analysis):
+    """Every free energy is E + its counted terms, and agrees with the
+    free energies explain_rates uses."""
+    rates = _quiet(ModelExplainer(model).explain_rates, analysis.descriptors)
+    G_rates = dict((s['name'], s['G0'] if s['G0'] is not None else s['G'])
+                   for s in rates.species)
+    for s in analysis.species:
+        assert not [t for t in s.terms if t.mode == 'unattributed'], s.name
+        assert s.G is not None, s.name
+        assert s.E + s.correction == pytest.approx(s.G, abs=1e-9), s.name
+        if s.name in G_rates:
+            assert G_rates[s.name] == pytest.approx(s.G, abs=1e-9), s.name
+        for t in s.terms:
+            if t.parts:
+                assert sum(v for _, v in t.parts) == pytest.approx(
+                    t.value, abs=1e-6), (s.name, t.mode)
+
+
+def test_correction_components_sum_to_corrections(co_model):
+    co_model.scaler.get_free_energies(co_model.rate_map[4][0])
+    totals = {}
+    for comp in co_model._correction_components:
+        for sp, change in comp['changes'].items():
+            totals[sp] = (change['value'] if change['replaced']
+                          else totals.get(sp, 0.0) + change['delta'])
+    assert set(totals) == set(co_model._correction_dict)
+    for sp, value in co_model._correction_dict.items():
+        assert totals[sp] == pytest.approx(value, abs=1e-12)
+
+
+def test_explain_corrections(co_model):
+    point = co_model.rate_map[4][0]
+    analysis = _quiet(ModelExplainer(co_model).explain_corrections, point)
+    _check_corrections(co_model, analysis)
+    assert analysis.modes == [('gas', 'shomate_gas'),
+                              ('adsorbate', 'frozen_adsorbate'),
+                              ('pressure', 'static_pressure')]
+    co = analysis.get('CO_g')
+    assert [t.mode for t in co.terms] == ['shomate_gas']
+    assert [label for label, _ in co.terms[0].parts] == \
+        ['ZPE', 'thermal enthalpy', '-T*S']
+    assert co.G == pytest.approx(1.923, abs=1e-3)
+    site = analysis.get('s')
+    assert site.G == 0.0 and not site.flags
+    text = str(analysis)
+    assert 'gas: shomate_gas' in text and 'thermal enthalpy' in text
+    assert 'GeneralizedLinearScaler' in text
+    wide = analysis.species_rows()
+    row = [r for r in wide if r['species'] == 'CO_g'][0]
+    assert row['E'] + row['gas'] + row['adsorbate'] == \
+        pytest.approx(row['G'], abs=1e-9)
+    long_rows = [r for r in analysis.as_rows() if r['species'] == 'CO_g']
+    assert sum(r['value'] for r in long_rows if r['counted']) == \
+        pytest.approx(co.G, abs=1e-9)
+
+
+def test_unrecorded_change_is_reported(co_model):
+    point = co_model.rate_map[4][0]
+    explainer = ModelExplainer(co_model)
+    _quiet(explainer.explain_corrections, point)
+    # corrections are cached for an unchanged thermodynamic state, so a
+    # change made behind ThermoCorrections' back survives the next call
+    co_model._correction_dict['CO_s'] += 0.1
+    try:
+        analysis = _quiet(explainer.explain_corrections, point)
+        co = analysis.get('CO_s')
+        assert co.terms[-1].mode == 'unattributed'
+        assert co.terms[-1].value == pytest.approx(0.1)
+        assert co.E + co.correction == pytest.approx(co.G, abs=1e-9)
+        assert any('outside the recorded stages' in f for f in co.flags)
+    finally:
+        co_model._correction_dict['CO_s'] -= 0.1
+
+
+@pytest.mark.parametrize('name', ['HER', 'ORR_thermo'])
+def test_explain_corrections_electrochemical(name, tmp_path):
+    model = build_model(name, tmp_path)
+    analysis = _quiet(ModelExplainer(model).explain_corrections,
+                      model.rate_map[0][0])
+    _check_corrections(model, analysis)
+    assert 'U' in analysis.conditions
+    if name == 'HER':
+        # transition states without frequencies are averaged
+        ts = analysis.get('pe-H_s')
+        assert any('average of its initial and final' in f
+                   for f in ts.flags)
+        assert analysis.get('H2_g').terms[0].parts is not None  # ideal_gas
+    else:
+        modes = [m for _, m in analysis.modes]
+        assert 'double_layer_henry' in modes
+        assert 'generate_echem_TS_energies' in modes
+        ts = [s for s in analysis.species if s.name.startswith('echemTS')][0]
+        assert ts.E == 0
+        assert ts.terms[-1].replaced and ts.terms[-1].value == ts.G
+        assert all(t.superseded for t in ts.terms[:-1])
+        assert any('barrier 0.26 eV' in f for f in ts.flags)
+        assert '(replaces earlier terms)' in str(analysis)

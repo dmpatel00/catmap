@@ -264,7 +264,6 @@ Limitations
 -----------
 
 ``ModelExplainer`` supports the mean-field steady-state solver
-(``SteadyStateSolver``, with or without the numbers solver). It explains
-how rates follow from free energies; it does not yet break the free
-energies down into the electronic energy and the individual thermodynamic
-corrections.
+(``SteadyStateSolver``, with or without the numbers solver). How the free
+energies themselves are put together is shown by
+``explain_corrections``; see :doc:`explaining_free_energies`.
