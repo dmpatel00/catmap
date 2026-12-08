@@ -6,6 +6,7 @@ Topics
 
   code_overview
   accessing_reformatting_output
+  standalone_script
   thermodynamic_descriptors
   including_adsorbate_adsorbate_interactions
   electrochemistry
