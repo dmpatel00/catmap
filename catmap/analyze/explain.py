@@ -1601,7 +1601,8 @@ class ModelExplainer:
         return out
 
     # -------------------------------------------------------- rate graph
-    def rate_graph(self, descriptors=None, step=None, gas=None, **what_if):
+    def rate_graph(self, descriptors=None, step=None, gas=None,
+                   sites=False, **what_if):
         """Dependency graph from the model inputs to the rates and TOFs.
 
         Nodes are the quantities of the rate calculation, in stages:
@@ -1626,6 +1627,8 @@ class ModelExplainer:
             several steps.
         :param gas: Only this gas's TOF and what it is computed from. A list
             for several gases. Combined with ``step``, the union.
+        :param sites: Include the energies of empty sites even when they
+            are 0 (the usual case); by default those are left out.
         :param what_if: ``energy_shifts``, ``coverages``, ``rxn_parameters``
             or ``resolve``, as for ``explain_rates``.
         :returns: ``RateGraph``; ``print()`` it for a text listing, or use
@@ -1634,7 +1637,7 @@ class ModelExplainer:
         """
         from .rate_graph import build_rate_graph
         return build_rate_graph(self, descriptors, step=step, gas=gas,
-                                **what_if)
+                                sites=sites, **what_if)
 
     # ------------------------------------------------------ energy path
     def _has_interactions(self):

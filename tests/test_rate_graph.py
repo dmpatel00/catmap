@@ -37,7 +37,7 @@ def _state_species(graph, nid):
 def test_state_edges_match_reactions(which, co_model, gc_work):
     model = co_model if which == 'co' else gc_work[1]
     point = model.coverage_map[0][0] if which == 'co' else GC_POINT
-    graph = _graph(model, point)
+    graph = _graph(model, point, sites=True)
     for i, rxn in enumerate(model.elementary_rxns):
         assert _state_species(graph, 'IS:%d' % i) == Counter(rxn[0])
         assert _state_species(graph, 'FS:%d' % i) == Counter(rxn[-1])
@@ -56,7 +56,7 @@ def test_state_edges_match_reactions(which, co_model, gc_work):
 def test_values_match_explainer(gc_work):
     model = gc_work[1]
     explainer = ModelExplainer(model)
-    graph = _graph(model, GC_POINT)
+    graph = _graph(model, GC_POINT, sites=True)
     rates = _quiet(explainer.explain_rates, GC_POINT)
     corrections = _quiet(explainer.explain_corrections, GC_POINT)
     tof = _quiet(explainer.explain_tof, GC_POINT)
@@ -80,7 +80,7 @@ def test_values_match_explainer(gc_work):
     for g in tof.gases:
         assert float(graph.nodes['TOF:' + g.name].value) == \
             pytest.approx(float(g.tof), rel=1e-12)
-    assert 'theta(H_s) = 0.4952' in graph.nodes['theta'].value
+    assert 'theta(H_s) = 0.495,' in graph.nodes['theta'].value
 
 
 def test_corrections_and_interactions(gc_work):
@@ -182,12 +182,25 @@ def test_exports(gc_work, tmp_path):
     graph = _graph(gc_work[1], GC_POINT, gas='H2_g')
     dot = graph.to_dot()
     assert dot.startswith('digraph rate_graph {')
-    assert dot.count(' -> ') == len(graph.edges)
+    # the temperature -> kf, kr edges are noted on the temperature node
+    implicit = [e for e in graph.edges if e.implicit]
+    assert {(e.source, e.target) for e in implicit} == {
+        ('D:temperature', 'kf:1'), ('D:temperature', 'kr:1')}
+    assert dot.count(' -> ') == len(graph.edges) - len(implicit)
+    assert '"temperature\\n300.0 K\\nused by every kf, kr"' in dot
+    full_dot = graph.to_dot(all_edges=True)
+    assert full_dot.count(' -> ') == len(graph.edges)
+    assert 'used by every kf, kr' not in full_dot
     assert 'style=dashed' in dot and 'rank=same' in dot
     assert '"G(H_s)\\n-0.490 eV"' in dot
     mermaid = graph.to_mermaid()
     assert mermaid.startswith('flowchart LR')
-    assert mermaid.count('-->') + mermaid.count('-.->') == len(graph.edges)
+    assert mermaid.count('-->') + mermaid.count('-.->') == \
+        len(graph.edges) - len(implicit)
+    assert 'used by every kf, kr' in mermaid
+    full_mermaid = graph.to_mermaid(all_edges=True)
+    assert full_mermaid.count('-->') + full_mermaid.count('-.->') == \
+        len(graph.edges)
     assert '["G(H_s)<br/>-0.490 eV"]' in mermaid
     assert '["G(H_s)"]' in graph.to_mermaid(values=False)
     text = str(graph)
@@ -196,6 +209,8 @@ def test_exports(gc_work, tmp_path):
     for name, head in [('g.dot', 'digraph'), ('g.mmd', 'flowchart')]:
         assert graph.render(str(tmp_path / name)) == str(tmp_path / name)
         assert (tmp_path / name).read_text().startswith(head)
+    graph.render(str(tmp_path / 'g.dot'), all_edges=True)
+    assert (tmp_path / 'g.dot').read_text() == full_dot
     with pytest.raises(ValueError, match='extension'):
         graph.render(str(tmp_path / 'graph'))
     svg = tmp_path / 'g.svg'
@@ -283,3 +298,59 @@ def test_docs_page(gc_work):
                    "      <- G'(H_s) [x 2]"]:
         assert quoted in text, quoted
         assert quoted in str(graph), quoted
+
+
+def test_sites(gc_work, co_model):
+    graph = _graph(gc_work[1], GC_POINT)
+    assert 'G:s' not in graph.nodes and 'E:s' not in graph.nodes
+    assert 'energies of the empty sites (s) are 0 and not shown' in \
+        graph.notes
+    # the state energy still lists the site in its equation
+    assert graph.nodes['FS:1'].equation == 'G(H2_g) + G(s) + G(s)'
+    full = _graph(gc_work[1], GC_POINT, sites=True)
+    assert {'G:s', 'E:s'} <= set(full.nodes)
+    assert not any('empty sites' in n for n in full.notes)
+    assert set(full.nodes) - set(graph.nodes) == {'G:s', 'E:s'}
+
+
+def test_labels_only_on_the_correction_edge(tmp_path):
+    from tutorial_models import build_model
+    model = build_model('ORR_thermo', tmp_path)
+    graph = _graph(model, model.coverage_map[0][0], gas='H2O_g')
+    into_G = [e for e in graph.edges
+              if graph.nodes[e.target].kind == 'free_energy']
+    ts = [e for e in into_G if e.target.startswith('G:echemTS')]
+    assert ts and any(e.source.startswith('G:') for e in ts)
+    for e in into_G:
+        if e.source.startswith('E:'):
+            continue
+        assert e.label == '', e
+    # the correction stages are on the edge from E and in the equation
+    for nid in {e.target for e in ts}:
+        (edge,) = [e for e in graph.inputs(nid) if e.source.startswith('E:')]
+        assert 'generate_echem_TS_energies' in edge.label
+        assert 'generate_echem_TS_energies' in graph.nodes[nid].equation
+
+
+def test_number_format():
+    from catmap.analyze.rate_graph import _num
+    assert [_num(x) for x in (0.43691, 18.47, 300.0, 1604.0, 0.0012941,
+                              2.5e6, -1.0, 0.0)] == [
+        '0.437', '18.5', '300.0', '1.60e+03', '0.00129', '2.50e+06',
+        '-1.0', '0.0']
+
+
+def test_cli_suggests_focus_for_large_graphs(co_log, capsys, monkeypatch):
+    from catmap import cli
+    monkeypatch.setattr(cli, 'GRAPH_NODES_READABLE', 10)
+    cwd = os.getcwd()
+    os.chdir(co_log)
+    try:
+        cli.main('explain CO_oxidation.log --point=1.0,1.75 --graph=co.dot')
+        assert 'hard to read; --gas=NAME or --step=N' in \
+            capsys.readouterr().err
+        cli.main('explain CO_oxidation.log --point=1.0,1.75 --graph=co.dot '
+                 '--gas=CO2_g')
+        assert 'hard to read' not in capsys.readouterr().err
+    finally:
+        os.chdir(cwd)

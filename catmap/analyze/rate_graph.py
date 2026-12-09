@@ -71,12 +71,15 @@ class GraphEdge:
 
     ``label`` names the operation (a correction mode, ``sum``, ``x 2``,
     ``max``, ...). ``feedback`` edges go to or from the steady-state
-    coverages.
+    coverages. ``implicit`` edges are those from the temperature to every
+    rate constant: drawings leave them out unless ``all_edges=True`` and
+    note on the temperature node that every kf and kr uses it.
     """
     source: str
     target: str
     label: str = ''
     feedback: bool = False
+    implicit: bool = False
 
 
 def _num(x):
@@ -91,7 +94,7 @@ def _num(x):
     x = float(x)
     if x != 0 and not 1e-3 <= abs(x) < 1e3:
         return '%.2e' % x
-    text = '%.4g' % x
+    text = '%.3g' % x
     return text if ('.' in text or 'e' in text or 'n' in text) \
         else text + '.0'
 
@@ -181,9 +184,21 @@ class RateGraph:
         return ', '.join('%s = %s' % (n, _num(v)) for n, v in
                          zip(self.descriptor_names, self.descriptors))
 
-    def _label(self, node, values):
+    def _label(self, node, values, note=''):
         text = _value_text(node) if values else ''
-        return (node.label, text) if text else (node.label,)
+        lines = [node.label] + ([text] if text else [])
+        return tuple(lines + ([note] if note else []))
+
+    def _drawn(self, all_edges):
+        """Edges to draw, and a note for nodes whose implicit edges are
+        left out."""
+        if all_edges:
+            return list(self.edges), {}
+        notes = {}
+        for e in self.edges:
+            if e.implicit:
+                notes[e.source] = 'used by every kf, kr'
+        return [e for e in self.edges if not e.implicit], notes
 
     def __str__(self):
         lines = ['Rate graph at %s: %d nodes, %d edges'
@@ -229,14 +244,17 @@ class RateGraph:
         'solver': 'fillcolor="#fbe3ea", style="rounded,filled,dashed"',
     }
 
-    def to_dot(self, values=None, rankdir='LR'):
+    def to_dot(self, values=None, rankdir='LR', all_edges=False):
         """Graphviz DOT text, one rank per stage.
 
         :param values: show the values at the point (default: if the graph
             has them).
+        :param all_edges: also draw the edges from the temperature to every
+            rate constant (``implicit`` edges).
         """
         values = self.has_values if values is None else values
         ids = self._short_ids()
+        edges, notes = self._drawn(all_edges)
 
         def q(text):
             return '"%s"' % text.replace('\\', '\\\\').replace('"', '\\"')
@@ -252,7 +270,7 @@ class RateGraph:
         for n in self.nodes.values():
             label = '\\n'.join(
                 t.replace('\\', '\\\\').replace('"', '\\"')
-                for t in self._label(n, values))
+                for t in self._label(n, values, notes.get(n.id, '')))
             out.append('  %s [label="%s", %s];'
                        % (ids[n.id], label, self._DOT_STYLE.get(n.kind, '')))
         for stage in range(len(STAGES)):
@@ -260,7 +278,7 @@ class RateGraph:
                        if n.stage == stage and n.kind != 'solver']
             if members:
                 out.append('  { rank=same; %s; }' % '; '.join(members))
-        for e in self.edges:
+        for e in edges:
             attrs = []
             if e.label:
                 attrs.append('label=%s' % q(e.label))
@@ -281,25 +299,29 @@ class RateGraph:
         'rate_constant': 'kinetic', 'rate': 'kinetic', 'tof': 'tof',
         'solver': 'solver'}
 
-    def to_mermaid(self, values=None, direction='LR'):
+    def to_mermaid(self, values=None, direction='LR', all_edges=False):
         """Mermaid flowchart text (renders on GitHub and with
         sphinxcontrib-mermaid).
 
         :param values: show the values at the point (default: if the graph
             has them).
+        :param all_edges: also draw the edges from the temperature to every
+            rate constant (``implicit`` edges).
         """
         values = self.has_values if values is None else values
         ids = self._short_ids()
+        edges, notes = self._drawn(all_edges)
 
         def q(text):
             return '"%s"' % text.replace('"', '#quot;')
 
         out = ['flowchart %s' % direction]
         for n in self.nodes.values():
-            label = q('<br/>'.join(self._label(n, values)))
+            label = q('<br/>'.join(self._label(n, values,
+                                               notes.get(n.id, ''))))
             shape = '([%s])' if n.kind == 'solver' else '[%s]'
             out.append('  %s%s' % (ids[n.id], shape % label))
-        for e in self.edges:
+        for e in edges:
             arrow = '-.->' if e.feedback else '-->'
             label = '|%s|' % q(e.label) if e.label else ''
             out.append('  %s %s%s %s' % (ids[e.source], arrow, label,
@@ -336,33 +358,35 @@ class RateGraph:
             attrs.pop('id')
             g.add_node(n.id, **attrs)
         for e in self.edges:
-            g.add_edge(e.source, e.target, label=e.label, feedback=e.feedback)
+            g.add_edge(e.source, e.target, label=e.label, feedback=e.feedback,
+                       implicit=e.implicit)
         return g
 
-    def render(self, filename, values=None):
+    def render(self, filename, values=None, all_edges=False):
         """Save the graph; the format follows the file extension.
 
         ``.dot``/``.gv``: DOT text. ``.mmd``/``.mermaid``: Mermaid text.
         Any other extension (``.svg``, ``.png``, ``.pdf``, ...) is drawn
         by Graphviz, which needs the ``dot`` program installed.
+        ``values`` and ``all_edges`` are as for ``to_dot``.
 
         :returns: the file name.
         """
         ext = os.path.splitext(filename)[1].lower().lstrip('.')
         if ext in ('dot', 'gv'):
-            text = self.to_dot(values)
+            text = self.to_dot(values, all_edges=all_edges)
         elif ext in ('mmd', 'mermaid'):
-            text = self.to_mermaid(values)
+            text = self.to_mermaid(values, all_edges=all_edges)
         elif not ext:
             raise ValueError('Give the file an extension (.svg, .png, .pdf, '
                              '.dot or .mmd) to choose the format.')
         else:
-            return self._render_graphviz(filename, ext, values)
+            return self._render_graphviz(filename, ext, values, all_edges)
         with open(filename, 'w') as f:
             f.write(text)
         return filename
 
-    def _render_graphviz(self, filename, fmt, values):
+    def _render_graphviz(self, filename, fmt, values, all_edges):
         hint = ('Save a .dot or .mmd file instead, or install Graphviz '
                 '(https://graphviz.org/download/).')
         try:
@@ -371,7 +395,7 @@ class RateGraph:
             raise RuntimeError('Drawing a .%s file needs the graphviz Python '
                                'package. %s' % (fmt, hint)) from e
         try:
-            graphviz.Source(self.to_dot(values)).render(
+            graphviz.Source(self.to_dot(values, all_edges=all_edges)).render(
                 outfile=filename, format=fmt, cleanup=True)
         except graphviz.ExecutableNotFound as e:
             raise RuntimeError('Drawing a .%s file needs the Graphviz "dot" '
@@ -386,9 +410,11 @@ class RateGraph:
 
 # ---------------------------------------------------------------- builder
 class _Builder:
-    def __init__(self, explainer, descriptors, values):
+    def __init__(self, explainer, descriptors, values, sites=False):
         self.explainer = explainer
         self.values = values
+        self.sites = sites
+        self.hidden_sites = []
         self.model = explainer.model
         self.nodes = {}
         self.edges = []
@@ -400,13 +426,14 @@ class _Builder:
             self.nodes[nid] = GraphNode(nid, kind, label, stage, **kw)
         return self.nodes[nid]
 
-    def link(self, source, target, label='', feedback=False):
+    def link(self, source, target, label='', feedback=False, implicit=False):
         for e in self.edges:
             if (e.source, e.target) == (source, target):
                 if label and label not in e.label.split('; '):
                     e.label = '; '.join(x for x in (e.label, label) if x)
                 return
-        self.edges.append(GraphEdge(source, target, label, feedback))
+        self.edges.append(GraphEdge(source, target, label, feedback,
+                                    implicit))
 
     # ------------------------------------------------------------ inputs
     def inputs(self):
@@ -444,6 +471,11 @@ class _Builder:
             if sp.G is None or sp.name not in G_rates:
                 continue
             name = sp.name
+            if sp.kind == 'site' and not self.sites and \
+                    float(G_rates[name]['G']) == 0 and float(sp.E) == 0:
+                # an empty site of zero energy adds nothing
+                self.hidden_sites.append(name)
+                continue
             e_node = self.add('E:' + name, 'electronic_energy',
                               'E(%s)' % name, 1, value=sp.E, unit='eV',
                               species=name)
@@ -519,13 +551,13 @@ class _Builder:
             for setting in reads:
                 src = self.condition_node(setting)
                 if src is not None:
-                    self.link(src, g_node.id, mode)
+                    self.link(src, g_node.id)
                 elif setting in _CONDITIONS:
                     setting_value = getattr(self.model, setting, None)
                     if setting_value is not None:
                         others[setting] = setting_value
             for dep in species:
-                self.link('G:' + dep, g_node.id, mode)
+                self.link('G:' + dep, g_node.id)
             if abs(v) > 1e-12 or reads or species:
                 labels.append('%s %+.3f' % (mode, v) if self.values
                               else mode)
@@ -647,7 +679,7 @@ class _Builder:
                              equation='%s * exp(-%s/(kB*T))'
                                       % (prefactor, sym))
                 self.link(barrier.id, k.id, 'exp(-G/kBT)')
-                self.link(self.T, k.id, 'kB*T')
+                self.link(self.T, k.id, 'kB*T', implicit=True)
             r = self.add('r:%d' % i, 'rate', 'r[%d]' % i, 7,
                          value=step.rate, unit='1/s', step=i,
                          equation=eq.rate,
@@ -704,7 +736,7 @@ _UNITS = {'temperature': 'K', 'voltage': 'V', 'pressure': 'bar'}
 
 
 def build_rate_graph(explainer, descriptors=None, step=None, gas=None,
-                     **what_if):
+                     sites=False, **what_if):
     """See ``ModelExplainer.rate_graph``."""
     model = explainer.model
     explainer._ensure_ready()
@@ -727,7 +759,7 @@ def build_rate_graph(explainer, descriptors=None, step=None, gas=None,
     rates = tof.rates
     corrections = explainer.explain_corrections(point)
     params = list(model.scaler.get_rxn_parameters(point))
-    b = _Builder(explainer, point, values)
+    b = _Builder(explainer, point, values, sites=sites)
     b.inputs()
     b.energies(corrections, rates)
     used = b.interactions(rates, params)
@@ -735,6 +767,9 @@ def build_rate_graph(explainer, descriptors=None, step=None, gas=None,
     b.solver(rates)
     b.tofs(tof)
     b.notes += ['what-if: ' + n for n in rates.notes]
+    if b.hidden_sites:
+        b.notes.append('energies of the empty sites (%s) are 0 and not '
+                       'shown' % ', '.join(b.hidden_sites))
     if not values:
         b.descriptors = None
         for n in b.nodes.values():

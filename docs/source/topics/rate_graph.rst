@@ -30,8 +30,10 @@ electronic energy   ``E(X)`` from the scaler: a formation energy of the
 free energy         ``G(X) = E(X) +`` the thermodynamic corrections; the
                     edge from ``E(X)`` lists the correction stages, and the
                     descriptors and other free energies a stage reads have
-                    edges of their own (e.g. the hydrogen electrode computes
-                    G(OH_g) from G(H2O_g) and G(H2_g))
+                    edges of their own, without a label (e.g. the hydrogen
+                    electrode computes G(OH_g) from G(H2O_g) and G(H2_g)).
+                    Empty sites of zero energy are left out unless
+                    ``sites=True``.
 interactions        ``G'(X)``, the free energy with adsorbate-adsorbate
                     interactions at the steady-state coverages (only for
                     models with interactions)
@@ -41,7 +43,11 @@ state energy        ``G_IS``, ``G_TS`` and ``G_FS`` of every step, read from
                     transition state has ``G_TS = max(G_IS, G_FS)``.
 barrier             ``G_af = max(G_IS, G_TS, G_FS) - G_IS`` and
                     ``G_ar = max(G_IS, G_TS, G_FS) - G_FS``
-rate constant       ``kf`` and ``kr``: prefactor times ``exp(-G/kBT)``
+rate constant       ``kf`` and ``kr``: prefactor times ``exp(-G/kBT)``.
+                    Every rate constant depends on the temperature; to keep
+                    drawings readable these edges are drawn only with
+                    ``all_edges=True``, and the temperature node says
+                    "used by every kf, kr" instead
 rate                the net rate of each step, from the compiled
                     ``elementary_rates`` function
 TOF                 each gas's TOF, the signed sum of the rates of the steps
@@ -68,7 +74,8 @@ From Python
     print(graph)
 
 ``step`` and ``gas`` take one value or a list; together they give the
-union. ``print(graph)`` lists the nodes stage by stage, each with its
+union. A graph of the whole model is readable up to about 60 nodes; for
+larger models, draw one TOF or rate at a time. ``print(graph)`` lists the nodes stage by stage, each with its
 inputs and the operation on the edge:
 
 .. code:: text
@@ -115,8 +122,10 @@ a potential-dependent correction at its reference potential).
     those, the edges into a node, and a node by id (``'G:H_s'``) or label
     (``'G(H_s)'``).
 
-``to_dot`` and ``to_mermaid`` take ``values=False`` to leave out the
-numbers. Every node has ``value``, ``unit``, ``equation`` (e.g.
+``to_dot``, ``to_mermaid`` and ``render`` take ``values=False`` to leave
+out the numbers and ``all_edges=True`` to draw the temperature edges of
+the rate constants. Numbers are given to 3 significant figures (energies
+to 1 meV). Every node has ``value``, ``unit``, ``equation`` (e.g.
 ``kB*T/h * exp(-G_af/(kB*T))``) and ``source`` (where it comes from).
 
 From the command line
@@ -128,5 +137,6 @@ From the command line
     catmap explain alkaline_HER_gc.log --graph=model.mmd      # structure only
 
 ``--step=N`` (0-based, repeatable) and ``--gas=NAME`` limit the graph;
-``--shift`` and ``--resolve`` apply to its values. See
+``--shift`` and ``--resolve`` apply to its values. For a graph of more
+than 60 nodes without ``--gas`` or ``--step``, the command suggests them. See
 :doc:`explain_command`.
