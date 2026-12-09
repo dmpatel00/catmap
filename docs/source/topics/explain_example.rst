@@ -270,3 +270,20 @@ hydroxide ions formed at pH 13.0 contribute +2 x 0.774 eV.
 plot. ``--shift`` and ``--resolve`` work here as for the rates: with
 ``--shift=H_s=0.1 --resolve`` the path shows the lower Volmer barrier of
 0.298 eV at the new coverage.
+
+As a graph
+----------
+
+``--graph`` draws the equations behind one TOF:
+
+.. code:: bash
+
+    catmap explain alkaline_HER_gc.log --point=-1.0,300.0 --graph=h2.svg --gas=H2_g
+
+The figure on :doc:`rate_graph` is this graph. It shows that the TOF of H2
+comes only from the Tafel step, whose free energies come from G(H_s) after
+the grand-canonical correction (-0.150 eV) and the interactions
+(+0.490 eV). Within the Tafel step the voltage enters only through
+G(H_s); it also acts through the coverages, which the Volmer step sets
+(the dashed edges).
+
