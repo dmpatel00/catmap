@@ -148,6 +148,10 @@ def main(args=None):
             print(text)
 
 
+# above this many nodes, "catmap explain --graph" suggests --gas or --step
+GRAPH_NODES_READABLE = 60
+
+
 def explain(setup_file, options, parser):
     """Text of "catmap explain" for a setup (.mkm) or log file."""
     import contextlib
@@ -251,6 +255,12 @@ def explain(setup_file, options, parser):
             sys.stderr.write('Saved %s (%d nodes, %d edges)\n'
                              % (options.graph, len(graph.nodes),
                                 len(graph.edges)))
+            if len(graph.nodes) > GRAPH_NODES_READABLE and \
+                    not (options.step or options.gas):
+                sys.stderr.write(
+                    'A graph of %d nodes is hard to read; --gas=NAME or '
+                    '--step=N draws only one TOF or rate and its inputs.\n'
+                    % len(graph.nodes))
     rule = '\n\n' + '=' * 72 + '\n\n'
     return rule.join(sections)
 
