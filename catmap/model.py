@@ -405,9 +405,23 @@ class ReactionModel:
                 data_file = 'data.pkl',
                 DEBUG = False,)
 
-        globs = {}
+        # log files written with numpy >= 2 contain reprs like
+        # np.float64(0.5), so provide numpy as np when reading them
+        globs = {'np': np}
         locs = defaults
-        exec(compile(open(setup_file, 'rb').read(), '<string>', 'exec'), globs, locs)
+        with open(setup_file, 'rb') as f:
+            source = f.read()
+        # the mpf(...) values in a log file are parsed at the current mpmath
+        # precision, so set the model's precision (as setup does) first;
+        # otherwise solutions are truncated to 15 digits on reloading
+        if b'mpf(' in source:
+            import mpmath
+            match = re.search(rb'^decimal_precision\s*=\s*(\d+)', source,
+                              re.M)
+            digits = int(match.group(1)) if match else \
+                defaults['decimal_precision']
+            mpmath.mp.dps = max(mpmath.mp.dps, digits + 25)
+        exec(compile(source, '<string>', 'exec'), globs, locs)
         for var in locs.keys():
             if var in self._classes:
                 #black magic to auto-import classes
@@ -1177,7 +1191,12 @@ class ReactionModel:
                     header += attr + ' = ' + 'None\n\n'
             else:
                 header += attr + ' = ' + 'None\n\n'
-        exec(self._log_imports) #needed for testing evaluation of log file
+        # namespace for test-evaluating each line of the log file. It must
+        # be an explicit dict: since Python 3.13 names that exec() defines
+        # in a function's locals are not visible to the next exec() call,
+        # so lines containing mpf(...) or array(...) were silently dropped
+        log_namespace = dict(globals())
+        exec(self._log_imports, log_namespace)
         #load in pickled data at the beginning
         header += 'binary_data = ' + 'pickle.load(open("' + \
                                                 self.data_file +'","rb"))\n\n'
@@ -1191,7 +1210,12 @@ class ReactionModel:
                     not callable(getattr(self,attr)) and
                     attr not in self._classes and
                     not inspect.ismodule(getattr(self,attr))):
-                val = repr(getattr(self,attr))
+                # numpy arrays print 8 significant digits by default, so a
+                # re-loaded model would get rounded coefficients; print
+                # every digit needed to read the same numbers back
+                with np.printoptions(precision=17, floatmode='unique',
+                                     threshold=sys.maxsize):
+                    val = repr(getattr(self,attr))
                 new_line = ''
                 if attr not in self._pickle_attrs:
                     new_line = attr + ' = '+ val+ '\n\n'
@@ -1201,10 +1225,20 @@ class ReactionModel:
                     try:
                         if 'binary_data[' not in new_line:
                             #pickled data fails since it is saved after logfile
-                            exec(new_line)
+                            exec(new_line, log_namespace)
                             header+= new_line
                     except:
                         self.log('header_fail',save_txt = new_line)
+        # the interaction response function is given by name but replaced
+        # by the bound method at setup, so the loop above (which skips
+        # callables) would leave it out and a re-loaded model would fall
+        # back to the default response
+        response = getattr(self, 'interaction_response_function', None)
+        name = getattr(response, '__name__', '')
+        if callable(response) and name.endswith('_response') and \
+                'Interactions.' in getattr(response, '__qualname__', ''):
+            header += "interaction_response_function = '%s'\n\n" % \
+                name[:-len('_response')]
         return header
 
     def _token(self):
@@ -1534,21 +1568,144 @@ class ReactionModel:
             Grxn_Ga.append([dG,G_a])
         return Grxn_Ga
 
-    def make_standalone(self, standalone_script='stand_alone.py'):
-        """Create a stand alone script containing the current model.
+    def make_standalone(self, standalone_script=None):
+        """Write the dynamically compiled model functions to a Python file.
 
-           :param standalone_script: The name of the file where the standalone script is created [stand_alone.py].
-           :type standalone_script: str
+        The file starts with a commented header that maps every index used
+        in the generated code (``Gf[i]``, ``theta[i]``, ``p[i]``, ``r[i]``,
+        ...) to the species, site or elementary step it refers to.
 
+        :param standalone_script: Name of the file to write. If None, the
+            ``standalone_script`` attribute of the model is used, and if that
+            is not set, ``stand_alone.py``.
+        :type standalone_script: str
 
+        :returns: The name of the file that was written.
         """
-        txt = ''
+        if standalone_script is None:
+            standalone_script = (getattr(self, 'standalone_script', None)
+                                 or 'stand_alone.py')
+        txt = self._standalone_header()
         for func in self._function_strings:
-            txt+= self._function_strings[func]
+            txt += self._function_strings[func]
             txt += '\n'*3
-        f = open(standalone_script, 'w')
-        f.write(txt)
-        f.close()
+        with open(standalone_script, 'w') as f:
+            f.write(txt)
+        return standalone_script
+
+    def index_map(self):
+        """Names behind the positional indices used in the compiled functions.
+
+        The compiled model functions (see ``make_standalone``) refer to
+        species, sites and elementary steps by position. This returns the
+        name lists those positions index into:
+
+        - ``surface_species``: ``rxn_parameters[i]``, ``Gf[i]``, ``dGs[i]``
+          (adsorbates followed by transition states); also ``theta[i]``
+          inside ``rate_constants``.
+        - ``theta``: ``theta[i]`` in ``elementary_rates`` and the
+          steady-state and Jacobian functions. With the numbers solver the
+          empty sites (other than the gas 'site' ``g``) follow the
+          adsorbates.
+        - ``gas``: ``gas_energies[i]`` and ``p[i]``.
+        - ``site``: ``site_energies[i]`` and ``s[i]``.
+        - ``rxn``: elementary step ``i`` of ``r``, ``kf``, ``kr``, ``G_IS``,
+          ``G_TS``, ``G_FS``, ``G_af``, ``G_ar`` and ``prefactor_list``.
+        - ``prefactor``: the prefactor expression of each step.
+
+        :returns: dict of lists keyed as above.
+        """
+        adsorbates = list(self.adsorbate_names)
+        sites = list(self.site_names)
+        if getattr(self, 'use_numbers_solver', False):
+            theta_species = adsorbates + [s for s in sites if s != 'g']
+        else:
+            theta_species = adsorbates
+        return {
+            'surface_species': adsorbates + list(self.transition_state_names),
+            'theta': theta_species,
+            'gas': list(self.gas_names),
+            'site': sites,
+            'rxn': list(getattr(self, 'elementary_rxns', [])),
+            'prefactor': list(getattr(self, 'prefactor_list', None) or []),
+        }
+
+    def _standalone_header(self):
+        """Commented index legend placed at the top of the standalone script."""
+        import datetime
+
+        def table(title, names, var):
+            lines = ['#', '# ' + title]
+            for i, name in enumerate(names):
+                lines.append('#   %-*s %s' % (width, var + '[%d]' % i, name))
+            return lines
+
+        idx = self.index_map()
+        adsorbates = list(self.adsorbate_names)
+        surface_species = idx['surface_species']
+        gases = idx['gas']
+        sites = idx['site']
+        theta_species = idx['theta']
+        rxns = idx['rxn']
+        prefactors = idx['prefactor']
+        n_max = max([len(surface_species), len(gases), len(sites),
+                     len(theta_species), len(rxns), 1])
+        width = len('theta[%d]' % n_max) + 1
+
+        setup = getattr(self, 'setup_file', None)
+        lines = [
+            '# CatMAP standalone script: the compiled kinetic model functions.',
+            '# Generated by CatMAP %s on %s%s.' % (
+                catmap.__version__,
+                datetime.datetime.now().strftime('%Y-%m-%d %H:%M'),
+                ' from ' + setup if setup else ''),
+            '#',
+            '# The functions below index species by position. This legend maps',
+            '# each index to its species, site or elementary step.',
+            '#',
+            '# rxn_parameters: free energies (eV) of the surface species below,',
+            '#   in that order, relative to the reference species.',
+        ]
+        if self.adsorbate_interaction_model not in [None, 'ideal']:
+            lines += [
+                '#   Followed by the %dx%d interaction matrix, flattened row by'
+                % (len(surface_species), len(surface_species)),
+                '#   row (rxn_parameters[%d + i*%d + j] = epsilon[i][j]).'
+                % (len(surface_species), len(surface_species)),
+            ]
+        lines += table(
+            'Surface species: rxn_parameters[i], Gf[i] and dGs[i] in '
+            'rate_constants (energies after adsorbate interactions)',
+            surface_species, 'Gf')
+        lines += table(
+            'Coverages: theta[i] in elementary_rates and the steady-state/'
+            'jacobian functions', theta_species, 'theta')
+        if theta_species != adsorbates:
+            lines += ['#   (theta beyond the adsorbates is the coverage of '
+                      'the empty site, used by the numbers solver)']
+        lines += ['#   Inside rate_constants, theta[i] follows the surface '
+                  'species list (transition states set to 0).']
+        lines += table('Gases: gas_energies[i] and p[i] (pressure, bar)',
+                       gases, 'p')
+        lines += table('Sites: site_energies[i] and s[i] (empty-site '
+                       'coverage)', sites, 's')
+        lines += ['#', '# Elementary steps: index i of r, kf, kr, G_IS, G_TS, '
+                  'G_FS, G_af, G_ar and prefactor_list']
+        for i, rxn in enumerate(rxns):
+            rxn_txt = self.print_rxn(rxn, mode='text').replace('\t', ' ')
+            lines.append('#   %-*s %s' % (width, 'r[%d]' % i, rxn_txt))
+            if i < len(prefactors):
+                lines.append('#   %-*s   prefactor = %s'
+                             % (width, '', prefactors[i]))
+        lines += [
+            '#',
+            '# Units: energies in eV, T in K, kB in eV/K, h in eV*s, so rate',
+            '# constants and rates are per site per second.',
+            '# A transition state energy below its initial or final state is',
+            '# raised to max(G_IS, G_FS) in rate_constants (barrierless step).',
+            '#', '', '',
+        ]
+        return '\n'.join(lines)
 
     def generate_echem_TS(self):
         """generates fake transition state species from self.echem_transition_state_names
