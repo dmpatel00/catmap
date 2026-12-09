@@ -160,8 +160,9 @@ the SHE scale; on the RHE scale it is converted with
    read from a ``gc_params`` column of the input file by adding
    ``'gc_params'`` to ``parse_headers``
    (``parse_headers = ['formation_energy', 'frequencies', 'gc_params']``).
-   Use ``[]`` in the column for species without potential dependence. The
-   ThermodynamicScaler models a single surface.
+   Use ``[]`` in the column for species without potential dependence. With
+   several surfaces (``MultiSurfaceThermodynamicScaler``, see
+   :doc:`thermodynamic_descriptors`), each surface uses its own entry.
 -  :math:`U_0` can be set per species, for species fitted around
    different potentials: ``species_definitions['H_s']['gc_reference_potential']
    = -0.5``, or a ``gc_reference_potential`` column in the input file (read

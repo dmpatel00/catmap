@@ -13,6 +13,11 @@ class MatrixMap(VectorMap):
         """
         mapp = getattr(self,self.plot_variable+'_map')
         if not mapp:
+            if getattr(self, 'surface_maps', None):
+                raise AttributeError(
+                    'No output found for ' + self.plot_variable + '; this '
+                    'model has one map per surface: call '
+                    'model.select_surface(name) first.')
             raise AttributeError('No output found for ' + self.plot_variable)
         pts,datas = zip(*mapp)
         if hasattr(self._rxm.resolution, '__iter__') and self._rxm.resolution[1] == 1:
