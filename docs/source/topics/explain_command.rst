@@ -79,6 +79,15 @@ Options
     With ``--graph``, only the rate of step N (0-based, as in ``--rates``)
     and what it is computed from. Repeat for several steps.
 
+``--all-edges``
+    With ``--graph``, also draw the edges from the temperature into every
+    rate constant (by default the temperature node says "used by every kf,
+    kr" instead).
+
+``--sites``
+    With ``--graph``, include empty sites of zero energy, which are left
+    out by default.
+
 ``--shift=SPECIES=EV``
     Shift the free energy of an adsorbate or transition state, e.g.
     ``--shift=O-CO_s=-0.2``. Repeat for several species. Applies to

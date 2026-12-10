@@ -267,7 +267,20 @@ def test_cli_graph(co_log, gc_work, capsys):
         cli.main('explain CO_oxidation.log --graph=co.dot')
         assert 'structure only' in open('co.dot').read()
         capsys.readouterr()
+        cli.main('explain CO_oxidation.log --point=1.0,1.75 '
+                 '--graph=co.dot --step=2')
+        default = open('co.dot').read()
+        cli.main('explain CO_oxidation.log --point=1.0,1.75 '
+                 '--graph=co.dot --step=2 --all-edges --sites')
+        full = open('co.dot').read()
+        capsys.readouterr()
+        assert 'used by every kf, kr' in default
+        assert 'used by every kf, kr' not in full
+        assert '"G(s)' not in default and '"G(s)' in full
+        assert full.count(' -> ') > default.count(' -> ')
         for bad in ['--step=1 --rates --point=1.0,1.75',
+                    '--all-edges --rates --point=1.0,1.75',
+                    '--sites --tof --point=1.0,1.75',
                     '--graph=co --point=1.0,1.75',
                     '--graph=co.dot --shift=O_s=0.1']:
             with pytest.raises(SystemExit):

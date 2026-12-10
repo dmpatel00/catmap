@@ -138,5 +138,7 @@ From the command line
 
 ``--step=N`` (0-based, repeatable) and ``--gas=NAME`` limit the graph;
 ``--shift`` and ``--resolve`` apply to its values. For a graph of more
-than 60 nodes without ``--gas`` or ``--step``, the command suggests them. See
-:doc:`explain_command`.
+than 60 nodes without ``--gas`` or ``--step``, the command suggests them.
+``--all-edges`` draws the temperature edges of the rate constants and
+``--sites`` includes empty sites of zero energy, as ``all_edges=True`` and
+``sites=True`` do. See :doc:`explain_command`.

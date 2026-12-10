@@ -36,6 +36,9 @@ usage['explain'] = """catmap explain <log-or-mkm-file> --point=X,Y [options]
                       Graphviz "dot" program). Values at --point if given.
       --step=N        with --graph, only the rate of step N (0-based, as
                       in --rates) and its inputs (repeatable)
+      --all-edges     with --graph, also draw the temperature edges into
+                      every rate constant
+      --sites         with --graph, include empty sites of zero energy
       --shift=SPECIES=EV   shift a free energy (repeatable; also for
                       --path and --plot)
       --resolve       re-solve the coverages for shifted energies
@@ -66,6 +69,9 @@ def get_options(args=None, get_parser=False):
     parser.add_option('--gas', action='append', default=[])
     parser.add_option('--step', action='append', default=[], type='int')
     parser.add_option('--graph', metavar='FILE')
+    parser.add_option('--all-edges', dest='all_edges', action='store_true',
+                      default=False)
+    parser.add_option('--sites', action='store_true', default=False)
     parser.add_option('--shift', action='append', default=[],
                       help='SPECIES=EV, e.g. O-CO_s=-0.2')
     parser.add_option('--mechanism')
@@ -165,8 +171,11 @@ def explain(setup_file, options, parser):
     parts = [p for p in sections_all if getattr(options, p)]
     if not parts and not options.plot and not options.graph:
         parts = ['summary', 'equations', 'corrections', 'rates', 'tof']
-    if options.step and not options.graph:
-        parser.error('--step is an option of --graph.')
+    for flag, used in (('--step', options.step),
+                       ('--all-edges', options.all_edges),
+                       ('--sites', options.sites)):
+        if used and not options.graph:
+            parser.error('%s is an option of --graph.' % flag)
     point = None
     if options.point:
         try:
@@ -247,9 +256,9 @@ def explain(setup_file, options, parser):
         if options.graph:
             graph = explainer.rate_graph(
                 point, step=options.step or None, gas=options.gas or None,
-                **what_if)
+                sites=options.sites, **what_if)
             try:
-                graph.render(options.graph)
+                graph.render(options.graph, all_edges=options.all_edges)
             except (RuntimeError, ValueError) as e:
                 parser.error(str(e))
             sys.stderr.write('Saved %s (%d nodes, %d edges)\n'
