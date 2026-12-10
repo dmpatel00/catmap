@@ -74,12 +74,18 @@ class GraphEdge:
     coverages. ``implicit`` edges are those from the temperature to every
     rate constant: drawings leave them out unless ``all_edges=True`` and
     note on the temperature node that every kf and kr uses it.
+    ``partial`` edges carry only a correction of the source, not its free
+    energy: a transition state without vibrational frequencies gets the
+    average of the thermal corrections of its initial and final state
+    adsorbates. They are drawn dotted, and ``upstream`` does not follow
+    them (the electronic energy of the source does not reach the target).
     """
     source: str
     target: str
     label: str = ''
     feedback: bool = False
     implicit: bool = False
+    partial: bool = False
 
 
 def _num(x):
@@ -152,12 +158,14 @@ class RateGraph:
         seen, stack = set(start), list(start)
         parents = {}
         for e in self.edges:
-            parents.setdefault(e.target, []).append(e.source)
+            parents.setdefault(e.target, []).append((e.source, e.partial))
         while stack:
             nid = stack.pop()
             if nid == 'theta' and nid not in start:
                 continue
-            for p in parents.get(nid, []):
+            for p, partial in parents.get(nid, []):
+                if partial:
+                    continue
                 if p not in seen:
                     seen.add(p)
                     stack.append(p)
@@ -286,6 +294,8 @@ class RateGraph:
                 attrs.append('style=dashed')
                 if e.target == 'theta':
                     attrs.append('constraint=false')
+            if e.partial:
+                attrs.append('style=dotted')
             out.append('  %s -> %s%s;' % (
                 ids[e.source], ids[e.target],
                 ' [%s]' % ', '.join(attrs) if attrs else ''))
@@ -322,7 +332,7 @@ class RateGraph:
             shape = '([%s])' if n.kind == 'solver' else '[%s]'
             out.append('  %s%s' % (ids[n.id], shape % label))
         for e in edges:
-            arrow = '-.->' if e.feedback else '-->'
+            arrow = '-.->' if e.feedback or e.partial else '-->'
             label = '|%s|' % q(e.label) if e.label else ''
             out.append('  %s %s%s %s' % (ids[e.source], arrow, label,
                                          ids[e.target]))
@@ -359,7 +369,7 @@ class RateGraph:
             g.add_node(n.id, **attrs)
         for e in self.edges:
             g.add_edge(e.source, e.target, label=e.label, feedback=e.feedback,
-                       implicit=e.implicit)
+                       implicit=e.implicit, partial=e.partial)
         return g
 
     def render(self, filename, values=None, all_edges=False):
@@ -426,14 +436,17 @@ class _Builder:
             self.nodes[nid] = GraphNode(nid, kind, label, stage, **kw)
         return self.nodes[nid]
 
-    def link(self, source, target, label='', feedback=False, implicit=False):
+    def link(self, source, target, label='', feedback=False, implicit=False,
+             partial=False):
         for e in self.edges:
             if (e.source, e.target) == (source, target):
                 if label and label not in e.label.split('; '):
                     e.label = '; '.join(x for x in (e.label, label) if x)
+                # a full dependency includes the partial one
+                e.partial = e.partial and partial
                 return
         self.edges.append(GraphEdge(source, target, label, feedback,
-                                    implicit))
+                                    implicit, partial))
 
     # ------------------------------------------------------------ inputs
     def inputs(self):
@@ -546,7 +559,18 @@ class _Builder:
         parts, labels, others = ['E'], [], {}
         for mode in modes:
             v = value.get(mode, 0.0)
-            parts.append('%s (%+.3f)' % (mode, v) if self.values else mode)
+            averaged = self._averaged_from(mode, sp)
+            text = '%s (%+.3f)' % (mode, v) if self.values else mode
+            if averaged is not None:
+                IS, FS = averaged
+                text = text.rstrip(')') + '; ' if self.values \
+                    else text + ' ('
+                text += 'average of the IS (%s) and FS (%s) corrections)' % (
+                    ' + '.join(IS) or 'none', ' + '.join(FS) or 'none')
+                for dep in dict.fromkeys(IS + FS):
+                    self.link('G:' + dep, g_node.id, 'avg. %s' % mode,
+                              partial=True)
+            parts.append(text)
             reads, species = self._mode_inputs(mode, name)
             for setting in reads:
                 src = self.condition_node(setting)
@@ -572,6 +596,29 @@ class _Builder:
         for e in self.edges:
             if (e.source, e.target) == ('E:' + name, g_node.id):
                 e.label = '; '.join(labels)
+
+    def _averaged_from(self, mode, sp):
+        """(IS, FS): the adsorbates whose thermal corrections the
+        transition state ``sp`` averages in ``mode``, as
+        ThermoCorrections.average_transition_state does (the initial and
+        final state of the first step with this transition state, without
+        sites and gases); None if the mode does not average for it."""
+        from .explain import _THERMAL_TS_AVERAGING
+        model = self.model
+        name = sp.name
+        if sp.kind != 'transition state' or \
+                mode not in _THERMAL_TS_AVERAGING or \
+                model.frequency_dict.get(name) or \
+                name in (getattr(model, 'echem_transition_state_names', None)
+                         or []):
+            return None
+        def adsorbates(state):
+            return [s for s in state
+                    if s not in model.site_names and not s.endswith('_g')]
+        for rxn in model.elementary_rxns:
+            if len(rxn) == 3 and name in rxn[1]:
+                return adsorbates(rxn[0]), adsorbates(rxn[-1])
+        return None
 
     def _mode_inputs(self, mode, species):
         """(settings, species) the correction mode reads for a species."""

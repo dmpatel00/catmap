@@ -32,6 +32,11 @@ free energy         ``G(X) = E(X) +`` the thermodynamic corrections; the
                     descriptors and other free energies a stage reads have
                     edges of their own, without a label (e.g. the hydrogen
                     electrode computes G(OH_g) from G(H2O_g) and G(H2_g)).
+                    A transition state without vibrational frequencies
+                    gets the average of the thermal corrections of its
+                    initial and final state adsorbates; those edges are
+                    dotted, labelled ``avg. <mode>``, and carry only the
+                    correction, so ``upstream`` does not follow them.
                     Empty sites of zero energy are left out unless
                     ``sites=True``.
 interactions        ``G'(X)``, the free energy with adsorbate-adsorbate
