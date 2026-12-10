@@ -29,7 +29,16 @@ usage['explain'] = """catmap explain <log-or-mkm-file> --point=X,Y [options]
       --no-interactions   with --path/--plot: leave out adsorbate
                       interactions (included by default when the model
                       has them)
-      --gas=NAME      with --tof, only this gas (repeatable)
+      --gas=NAME      with --tof or --graph, only this gas (repeatable)
+      --graph=FILE    save the graph of the equations from the inputs to
+                      the rates and TOFs; the format follows the extension:
+                      .dot, .mmd (Mermaid), or .svg/.png/.pdf (needs the
+                      Graphviz "dot" program). Values at --point if given.
+      --step=N        with --graph, only the rate of step N (0-based, as
+                      in --rates) and its inputs (repeatable)
+      --all-edges     with --graph, also draw the temperature edges into
+                      every rate constant
+      --sites         with --graph, include empty sites of zero energy
       --shift=SPECIES=EV   shift a free energy (repeatable; also for
                       --path and --plot)
       --resolve       re-solve the coverages for shifted energies
@@ -58,6 +67,11 @@ def get_options(args=None, get_parser=False):
     parser.add_option('--no-interactions', dest='no_interactions',
                       action='store_true', default=False)
     parser.add_option('--gas', action='append', default=[])
+    parser.add_option('--step', action='append', default=[], type='int')
+    parser.add_option('--graph', metavar='FILE')
+    parser.add_option('--all-edges', dest='all_edges', action='store_true',
+                      default=False)
+    parser.add_option('--sites', action='store_true', default=False)
     parser.add_option('--shift', action='append', default=[],
                       help='SPECIES=EV, e.g. O-CO_s=-0.2')
     parser.add_option('--mechanism')
@@ -135,7 +149,13 @@ def main(args=None):
     elif args[0] == 'explain':
         if len(args) < 2:
             parser.error('log or mkm filename expected.')
-        print(explain(args[1], options, parser))
+        text = explain(args[1], options, parser)
+        if text:
+            print(text)
+
+
+# above this many nodes, "catmap explain --graph" suggests --gas or --step
+GRAPH_NODES_READABLE = 60
 
 
 def explain(setup_file, options, parser):
@@ -149,8 +169,13 @@ def explain(setup_file, options, parser):
     sections_all = ('summary', 'equations', 'corrections', 'rates', 'tof',
                     'path')
     parts = [p for p in sections_all if getattr(options, p)]
-    if not parts and not options.plot:
+    if not parts and not options.plot and not options.graph:
         parts = ['summary', 'equations', 'corrections', 'rates', 'tof']
+    for flag, used in (('--step', options.step),
+                       ('--all-edges', options.all_edges),
+                       ('--sites', options.sites)):
+        if used and not options.graph:
+            parser.error('%s is an option of --graph.' % flag)
     point = None
     if options.point:
         try:
@@ -159,8 +184,8 @@ def explain(setup_file, options, parser):
             parser.error('--point must be comma-separated numbers, '
                          'e.g. --point=1.0,1.75')
     elif set(parts) - {'summary', 'equations'} or options.plot:
-        parser.error('--point is required (except with only --summary '
-                     'and --equations).')
+        parser.error('--point is required (except with only --summary, '
+                     '--equations and --graph).')
     mechanism = None
     if options.mechanism:
         try:
@@ -182,6 +207,8 @@ def explain(setup_file, options, parser):
         what_if['energy_shifts'] = shifts
     if options.resolve:
         what_if['resolve'] = True
+    if what_if and point is None:
+        parser.error('--shift and --resolve need --point.')
 
     quiet = contextlib.nullcontext() if options.verbose else \
         contextlib.redirect_stdout(io.StringIO())
@@ -226,6 +253,23 @@ def explain(setup_file, options, parser):
             fig.savefig(options.plot, dpi=150)
             plt.close(fig)
             sys.stderr.write('Saved %s\n' % options.plot)
+        if options.graph:
+            graph = explainer.rate_graph(
+                point, step=options.step or None, gas=options.gas or None,
+                sites=options.sites, **what_if)
+            try:
+                graph.render(options.graph, all_edges=options.all_edges)
+            except (RuntimeError, ValueError) as e:
+                parser.error(str(e))
+            sys.stderr.write('Saved %s (%d nodes, %d edges)\n'
+                             % (options.graph, len(graph.nodes),
+                                len(graph.edges)))
+            if len(graph.nodes) > GRAPH_NODES_READABLE and \
+                    not (options.step or options.gas):
+                sys.stderr.write(
+                    'A graph of %d nodes is hard to read; --gas=NAME or '
+                    '--step=N draws only one TOF or rate and its inputs.\n'
+                    % len(graph.nodes))
     rule = '\n\n' + '=' * 72 + '\n\n'
     return rule.join(sections)
 

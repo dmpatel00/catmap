@@ -10,6 +10,7 @@ Topics
   explaining_rates
   explaining_free_energies
   explain_command
+  rate_graph
   explain_example
   thermodynamic_descriptors
   including_adsorbate_adsorbate_interactions

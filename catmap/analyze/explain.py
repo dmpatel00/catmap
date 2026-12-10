@@ -1600,6 +1600,45 @@ class ModelExplainer:
                 out.append((name, why))
         return out
 
+    # -------------------------------------------------------- rate graph
+    def rate_graph(self, descriptors=None, step=None, gas=None,
+                   sites=False, **what_if):
+        """Dependency graph from the model inputs to the rates and TOFs.
+
+        Nodes are the quantities of the rate calculation, in stages:
+        inputs (descriptors, temperature), electronic energies E, free
+        energies G, G' with adsorbate interactions, the initial,
+        transition and final state energies of each step, barriers, rate
+        constants, rates and turnover frequencies. An edge means "is used
+        to compute" and names the operation (correction mode, sum, max,
+        ...). The steady-state coverages are one node with ``feedback``
+        edges.
+
+        Inputs to free energies come from the scaler and the recorded
+        thermodynamic corrections; free energies to rates are read from
+        the compiled ``rate_constants`` and ``elementary_rates`` functions,
+        and rates to TOFs follow ``explain_tof``.
+
+        :param descriptors: Point for the node values. Without it the graph
+            has no values; its structure is taken at the model's first
+            solved point.
+        :param step: Only this step's rate (0-based, as in
+            ``explain_rates``) and what it is computed from. A list for
+            several steps.
+        :param gas: Only this gas's TOF and what it is computed from. A list
+            for several gases. Combined with ``step``, the union.
+        :param sites: Include the energies of empty sites even when they
+            are 0 (the usual case); by default those are left out.
+        :param what_if: ``energy_shifts``, ``coverages``, ``rxn_parameters``
+            or ``resolve``, as for ``explain_rates``.
+        :returns: ``RateGraph``; ``print()`` it for a text listing, or use
+            ``to_dot()``, ``to_mermaid()``, ``to_networkx()`` or
+            ``render(filename)``.
+        """
+        from .rate_graph import build_rate_graph
+        return build_rate_graph(self, descriptors, step=step, gas=gas,
+                                sites=sites, **what_if)
+
     # ------------------------------------------------------ energy path
     def _has_interactions(self):
         return self.model.adsorbate_interaction_model not in (None, 'ideal')

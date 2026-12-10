@@ -37,7 +37,11 @@ Select sections with these options, e.g.
     catmap explain CO_oxidation.log --summary --equations
     catmap explain CO_oxidation.log --point=1.0,1.75 --path --plot=explain.png
 
-``--point`` is required except for ``--summary`` and ``--equations``. Use
+``--graph=FILE`` saves the graph of the equations from the inputs to the
+rates and TOFs (:doc:`rate_graph`).
+
+``--point`` is required except for ``--summary``, ``--equations`` and
+``--graph``. Use
 ``--point=-1.0,1.75`` (with ``=``) for negative values.
 
 Options
@@ -63,12 +67,31 @@ Options
     default for models that have them.
 
 ``--gas=NAME``
-    With ``--tof``, only this gas. Repeat for several gases.
+    With ``--tof`` or ``--graph``, only this gas. Repeat for several gases.
+
+``--graph=FILE``
+    Save the graph of :doc:`rate_graph`, with the values at ``--point`` if
+    given. The format follows the extension: ``.dot``, ``.mmd`` (Mermaid),
+    or ``.svg``, ``.png``, ``.pdf``, which need the Graphviz ``dot``
+    program.
+
+``--step=N``
+    With ``--graph``, only the rate of step N (0-based, as in ``--rates``)
+    and what it is computed from. Repeat for several steps.
+
+``--all-edges``
+    With ``--graph``, also draw the edges from the temperature into every
+    rate constant (by default the temperature node says "used by every kf,
+    kr" instead).
+
+``--sites``
+    With ``--graph``, include empty sites of zero energy, which are left
+    out by default.
 
 ``--shift=SPECIES=EV``
     Shift the free energy of an adsorbate or transition state, e.g.
     ``--shift=O-CO_s=-0.2``. Repeat for several species. Applies to
-    ``--rates``, ``--tof``, ``--path`` and ``--plot``.
+    ``--rates``, ``--tof``, ``--path``, ``--plot`` and ``--graph``.
 
 ``--resolve``
     With ``--shift``, solve the steady-state coverages for the shifted
