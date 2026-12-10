@@ -335,7 +335,7 @@ def test_labels_only_on_the_correction_edge(tmp_path):
     ts = [e for e in into_G if e.target.startswith('G:echemTS')]
     assert ts and any(e.source.startswith('G:') for e in ts)
     for e in into_G:
-        if e.source.startswith('E:'):
+        if e.source.startswith('E:') or e.partial:
             continue
         assert e.label == '', e
     # the correction stages are on the edge from E and in the equation
@@ -367,3 +367,53 @@ def test_cli_suggests_focus_for_large_graphs(co_log, capsys, monkeypatch):
         assert 'hard to read' not in capsys.readouterr().err
     finally:
         os.chdir(cwd)
+
+
+def test_averaged_transition_state_corrections(tmp_path):
+    """A transition state without frequencies gets the average of the
+    thermal corrections of its IS and FS adsorbates (pe-H_s in the HER
+    tutorial: (H_s + nothing)/2)."""
+    from tutorial_models import build_model
+    model = build_model('HER', tmp_path)
+    point = model.coverage_map[0][0]
+    graph = _graph(model, point)
+    corrections = _quiet(ModelExplainer(model).explain_corrections, point)
+    edges = {(e.source, e.target): e for e in graph.edges}
+    mode = 'harmonic_adsorbate'
+
+    def correction(name):
+        return sum(t.value for t in corrections.get(name).terms
+                   if t.mode == mode and not t.superseded)
+
+    averaged = {}
+    for (src, dst), e in edges.items():
+        if e.partial:
+            assert e.label == 'avg. ' + mode
+            averaged.setdefault(dst[2:], []).append(src[2:])
+    assert averaged == {'H-H_s': ['H_s'], 'O-pe_s': ['O_s', 'OH_s'],
+                        'pe-H_s': ['H_s'], 'pe-OH_s': ['OH_s']}
+    for ts in averaged:
+        rxn = [r for r in model.elementary_rxns
+               if len(r) == 3 and ts in r[1]][0]
+        IS = [s for s in rxn[0] if s in model.adsorbate_names]
+        FS = [s for s in rxn[-1] if s in model.adsorbate_names]
+        assert correction(ts) == pytest.approx(
+            (sum(map(correction, IS)) + sum(map(correction, FS))) / 2)
+    assert graph.nodes['G:H-H_s'].equation.startswith(
+        'E + harmonic_adsorbate (+0.159; average of the IS (H_s + H_s) and '
+        'FS (none) corrections)')
+    # only the correction of H_s reaches pe-H_s, not its free energy
+    assert not {'G:H_s', 'E:H_s'} & graph.upstream('G:pe-H_s')
+    assert 'G:H_s' in graph.upstream('r:3')
+    focused = graph.focus('r:3')
+    assert ('G:H_s', 'G:pe-H_s') in {(e.source, e.target)
+                                     for e in focused.edges}
+    dot = focused.to_dot()
+    assert dot.count('style=dotted') == 1
+    assert '-.->|"avg. harmonic_adsorbate"|' in focused.to_mermaid()
+    # in a structure-only graph too
+    structure = _graph(model)
+    assert {(e.source, e.target) for e in structure.edges if e.partial} == \
+        {(s, d) for (s, d), e in edges.items() if e.partial}
+    assert 'harmonic_adsorbate (average of the IS (H_s) and FS (none) ' \
+        'corrections)' in structure.nodes['G:pe-H_s'].equation
