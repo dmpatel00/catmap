@@ -1605,13 +1605,17 @@ class ThermoCorrections(ReactionModelWrapper):
         return cvgs
 
     def boltzmann_numbers(self,energy_dict):
-        """Generates Boltzmann numbers for each site.
-        A Boltzmann number is given by
-        x_i =  exp(-G_i/2kT)
-        The factor of two in the denominator is because x_i^2 is
-        what is used in the coverage expressions and that is what we
-        are trying to replicate here.
+        """Generates Boltzmann numbers for each site, the initial guess of
+        the numbers solver. The coverages they give are the Boltzmann
+        weights exp(-G_i/kT) of each site, normalized per site, with the
+        free site at G = 0.
+
+        For numbers_type 'squared' (theta_i ~ x_i^2) the number is
+        x_i = exp(-G_i/2kT), and the free site has x = 1.
+        For numbers_type 'exponential' (theta_i ~ exp(x_i)) the number is
+        x_i = -G_i/kT, and the free site has x = 0.
         """
+        exponential = getattr(self, 'numbers_type', None) == 'exponential'
         #change the reference
         reservoirs = getattr(self,'atomic_reservoir_dict',None)
         if reservoirs:
@@ -1634,13 +1638,19 @@ class ThermoCorrections(ReactionModelWrapper):
                     i_overall = self.adsorbate_names.index(ads)
                     i_rel = relevant_ads.index(ads)
                     if self.species_definitions[site]['type'] not in ['gas']:
-                        numbers[i_overall] = self._math.exp(-free_energies[i_rel]/(
-                            self._kB*self.temperature*2))
-        # At the end, add 1 to the numbers list because the free site has
-        # a coverage of exp(0)
+                        kT = self._kB*self.temperature
+                        if exponential:
+                            numbers[i_overall] = -free_energies[i_rel]/kT
+                        else:
+                            numbers[i_overall] = self._math.exp(
+                                -free_energies[i_rel]/(2*kT))
+        # The free site has G = 0: x = 1 (squared) or x = 0 (exponential)
         for site in self.site_names:
             if site != 'g':
-                numbers.append(self._mpfloat('1.0'))
+                if exponential:
+                    numbers.append(self._mpfloat('0.0'))
+                else:
+                    numbers.append(self._mpfloat('1.0'))
         return numbers
 
     def static_pressure(self):
