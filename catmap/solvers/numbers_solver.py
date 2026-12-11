@@ -72,10 +72,11 @@ class ExponentialNumbersToTheta(BaseNumbersSolver):
         sum_exponentials = [[] for i in range(num_sites)]
         for i, site_x in enumerate(site_list):
             sum_exponentials[i] = math_obj.fsum([math_obj.exp(n) for n in site_x])
+        totals = site_totals(site_names, species_definitions)
         theta = []
         for i, x in enumerate(x_including_surface):
             coverage = math_obj.exp(x) / sum_exponentials[species_index[i]]
-            theta.append(coverage)
+            theta.append(coverage * totals[species_index[i]])
         if return_denominator:
             return theta, sum_exponentials, species_index
         else:
@@ -122,6 +123,8 @@ class ExponentialNumbersToTheta(BaseNumbersSolver):
             math_obj=math_obj,
             return_denominator=True,
         )
+        totals = site_totals(
+            [s for s in site_names if s != "g"], species_definitions)
         dtheta_dx_matrix = math_obj.matrix(len(coverages), len(coverages))
         for i in range(dtheta_dx_matrix.rows):
             for k in range(dtheta_dx_matrix.cols):
@@ -136,6 +139,7 @@ class ExponentialNumbersToTheta(BaseNumbersSolver):
                         sum_exponentials[species_index[k]], 2
                     )
                     dtheta_dx_matrix[i, k] -= offdiag_term
+                dtheta_dx_matrix[i, k] *= totals[species_index[i]]
         return dtheta_dx_matrix
 
 
@@ -192,10 +196,11 @@ class SquaredNumbersToTheta(BaseNumbersSolver):
         sum_sq_numbers = [[] for i in range(num_sites)]
         for i, site_x in enumerate(site_list):
             sum_sq_numbers[i] = math_obj.fsum([math_obj.power(n, 2) for n in site_x])
+        totals = site_totals(site_names, species_definitions)
         theta = []
         for i, x in enumerate(x_including_surface):
             coverage = math_obj.power(x, 2) / sum_sq_numbers[species_index[i]]
-            theta.append(coverage)
+            theta.append(coverage * totals[species_index[i]])
         if return_denominator:
             return theta, sum_sq_numbers, species_index
         else:
@@ -242,6 +247,8 @@ class SquaredNumbersToTheta(BaseNumbersSolver):
             math_obj=math_obj,
             return_denominator=True,
         )
+        totals = site_totals(
+            [s for s in site_names if s != "g"], species_definitions)
         dtheta_dx_matrix = math_obj.matrix(len(coverages), len(coverages))
         for i in range(dtheta_dx_matrix.rows):
             for k in range(dtheta_dx_matrix.cols):
@@ -255,7 +262,14 @@ class SquaredNumbersToTheta(BaseNumbersSolver):
                     offdiag_term *= mpfloat("2.")
                     offdiag_term *= x_including_surface[k]
                     dtheta_dx_matrix[i, k] -= offdiag_term
+                dtheta_dx_matrix[i, k] *= totals[species_index[i]]
         return dtheta_dx_matrix
+
+
+def site_totals(site_names, species_definitions):
+    """Total coverage of each site (species_definitions[site]['total']),
+    in the order of site_names (which must not contain the gas site 'g')."""
+    return [species_definitions[site].get("total", 1) for site in site_names]
 
 
 def debug_writer(filename, writeout):
@@ -385,8 +399,12 @@ class SteadyStateNumbersSolver:
             _norm_error = norm(f(theta0))
             writeout = self._descriptors + [0, _norm_error]
             debug_writer("error_log.csv", writeout)
-        initial_norm_error = norm(f(theta0))
-        if initial_norm_error <= self.tolerance:
+        # Convergence is tested like in the coverage solver: every
+        # dtheta/dt must be below the tolerance (max norm). The Newton
+        # line search below uses the squared 2-norm `norm`.
+        resid_norm = self._math.infnorm
+        resid = resid_norm(f(theta0))
+        if resid <= self.tolerance:
             self._coverage = theta0
             self._numbers = c0
             return theta0
@@ -398,6 +416,9 @@ class SteadyStateNumbersSolver:
         solver_kwargs["dtheta_dx_function"] = get_conversion_matrix
         solver_kwargs["fix_x_star"] = self.fix_x_star
         solver_kwargs["esites"] = esites
+        solver_kwargs["total_coverage"] = sum(
+            self._mpfloat(t) for t in site_totals(
+                [s for s in self.site_names if s != "g"], self.species_definitions))
         solver_kwargs["max_damping"] = self.max_damping_iterations
         solver_kwargs["DEBUG"] = self.DEBUG
         # Writes inner loop details to separate file
@@ -433,20 +454,21 @@ class SteadyStateNumbersSolver:
             else:
                 x, error = data_iteration
                 coverages = change_x_to_theta(list(x))
-            self.log("rootfinding_status", n_iter=i, resid=float(error), priority=1)
+            resid = resid_norm(f(coverages))
+            self.log("rootfinding_status", n_iter=i, resid=float(resid), priority=1)
             i += 1
-            if error <= self.tolerance:
+            if resid <= self.tolerance:
                 self.log("rootfinding_success", n_iter=i, priority=1)
-                self._error = error
+                self._error = resid
                 converged = True
                 break
             if i >= maxiter:
-                self.log("rootfinding_maxiter", n_iter=i, resid=float(error))
-                raise ValueError("Out of iterations (resid=" + str(float(error)) + ")")
+                self.log("rootfinding_maxiter", n_iter=i, resid=float(resid))
+                raise ValueError("Out of iterations (resid=" + str(float(resid)) + ")")
         if coverages is not None and converged == True:
             self._coverage = [c for c in coverages]
             self._numbers = [n for n in x]
             return [c for c in coverages]
         else:
-            self.log("rootfinding_cancel", n_iter=i, resid=float(error))
-            raise ValueError("Solver cancellation. (resid=" + str(float(error)) + ")")
+            self.log("rootfinding_cancel", n_iter=i, resid=float(resid))
+            raise ValueError("Solver cancellation. (resid=" + str(float(resid)) + ")")

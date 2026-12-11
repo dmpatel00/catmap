@@ -60,10 +60,11 @@ class SteadyStateSolver(MeanFieldSolver, SteadyStateNumbersSolver):
         for i, param in enumerate(rxn_parameters):
             if isinstance(param, np.ndarray):
                 rxn_parameters[i] = param[0]
+        # rate constants also depend on the temperature (kT, prefactors)
         if self.adsorbate_interaction_model not in [None,'ideal']:
-            memo = tuple(rxn_parameters) + tuple(coverages) + tuple(self._gas_energies)
+            memo = tuple(rxn_parameters) + tuple(coverages) + tuple(self._gas_energies) + (self.temperature,)
         else:
-            memo = tuple(rxn_parameters) + tuple(self._gas_energies)
+            memo = tuple(rxn_parameters) + tuple(self._gas_energies) + (self.temperature,)
         if memo in self._rate_constant_memoize:
             kf, kr = self._rate_constant_memoize[memo]
             self._kf = kf
@@ -271,18 +272,20 @@ class SteadyStateSolver(MeanFieldSolver, SteadyStateNumbersSolver):
             self._coverage = x
             self._error = error
 
-        if coverages:
-            self._coverage = [c for c in coverages]
-            return [c for c in coverages]
-        else:
-            if f_resid(x) < self.tolerance:
-                coverages = self.constrain_coverages(x)
-            else:
-                self.log('rootfinding_cancel',
-                        n_iter=i,
-                        resid=float(f_resid(x)))
-                raise ValueError('Solver cancellation. (resid='+\
-                        str(float(f_resid(x)))+')')
+        # The Newton iterations also end without convergence when the
+        # step is cancelled (singular Jacobian, or no damped step lowers
+        # the residual): only return coverages that satisfy the tolerance.
+        if not coverages:
+            coverages = self.constrain_coverages(x)
+        resid = f_resid(coverages)
+        if resid > self.tolerance:
+            self.log('rootfinding_cancel',
+                    n_iter=i,
+                    resid=float(resid))
+            raise ValueError('Solver cancellation. (resid='+\
+                    str(float(resid))+')')
+        self._coverage = [c for c in coverages]
+        return [c for c in coverages]
 
     def get_ideal_coverages(self,rxn_parameters,c0=None,
             refresh_rate_constants=True,findrootArgs={}):
@@ -341,13 +344,13 @@ class SteadyStateSolver(MeanFieldSolver, SteadyStateNumbersSolver):
             try:
                 valid_coverages =  self.get_steady_state_coverage(new_params,self.interacting_steady_state_function,
                     self.interacting_steady_state_jacobian,valid_coverages,findrootArgs)
-                print('Successfully bisected with strength: {new_strength:s}'.format(new_strength=new_strength))
+                print('Successfully bisected with strength: {new_strength}'.format(new_strength=new_strength))
                 valid_strength = new_strength
                 n_bisects = 0
                 if valid_strength > 0.95*target_strength:
                     return valid_coverages
             except ValueError:
-                print('Failed to bisect with strength: {new_strength:s}'.format(new_strength=new_strength))
+                print('Failed to bisect with strength: {new_strength}'.format(new_strength=new_strength))
                 n_bisects += 1
         return valid_coverages
 

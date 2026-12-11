@@ -87,7 +87,7 @@ class MinResidMapper(MapperBase):
             resid_cvg.append([resid,cvgs])
         resid_cvg.sort()
         if self.max_initial_guesses:
-            max_len = max(self.max_initial_guesses,len(resid_cvg))
+            max_len = min(self.max_initial_guesses,len(resid_cvg))
         else:
             max_len = len(resid_cvg)
         resids,cvgs = zip(*resid_cvg)

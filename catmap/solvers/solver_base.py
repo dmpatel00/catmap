@@ -381,8 +381,9 @@ class NewtonRootNumbers:
 
         # Decide on the number of empty sites
         self.esites = kwargs['esites']
-        # The total coverage will be the number of empty sites * 1
-        self.total_coverage = self.esites * self._mpfloat('1.0')
+        # The total coverage is the sum of the site totals
+        self.total_coverage = kwargs.get(
+            'total_coverage', self.esites * self._mpfloat('1.0'))
 
 
     def J_numerical(self, theta):
@@ -484,7 +485,7 @@ class NewtonRootNumbers:
 
         if self.DEBUG:
             # Check to make sure that the sum of coverages is not greater than 1
-            assert mp.fabs(mp.fsum(theta) - self.total_coverage) < self.precision, "The sum of coverages is greater than 1.0"
+            assert mp.fabs(mp.fsum(theta) - self.total_coverage) < self.precision, "The sum of coverages does not match the site totals"
 
         # Cancel if we have reached the right answer
         cancel = False
