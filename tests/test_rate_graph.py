@@ -299,18 +299,44 @@ def test_cli_graph(co_log, gc_work, capsys):
 
 
 def test_docs_page(gc_work):
-    """The listing quoted on docs/source/topics/rate_graph.rst."""
-    graph = _graph(gc_work[1], GC_POINT, gas='H2_g')
-    doc = (os.path.join(os.path.dirname(__file__), '..', 'docs', 'source',
-                        'topics', 'rate_graph.rst'))
-    text = open(doc).read()
-    for quoted in ["  G'(H_s) = 0.000 eV",
-                   "      <- G(H_s) [interactions +0.490], coverages "
+    """The examples of docs/source/topics/rate_graph.rst and the "As a
+    graph" section of explain_example.rst are at the point with the largest
+    H2 production, and quote its numbers."""
+    model = gc_work[1]
+    i = model.gas_names.index('H2_g')
+    point = max(model.production_rate_map, key=lambda e: float(e[1][i]))[0]
+    assert [float(x) for x in point] == pytest.approx([-1.5, 300.0])
+    graph = _graph(model, point, gas='H2_g')
+    rates = _quiet(ModelExplainer(model).explain_rates, point)
+    topics = os.path.join(os.path.dirname(__file__), '..', 'docs', 'source',
+                          'topics')
+    text = open(os.path.join(topics, 'rate_graph.rst')).read()
+    for quoted in ["  G'(H_s) = -0.015 eV",
+                   "      <- G(H_s) [interactions +0.775], coverages "
                    "(steady state) [coverages]",
-                   "  G_IS[1] = 0.001 eV",
+                   "  G_IS[1] = -0.029 eV",
                    "      <- G'(H_s) [x 2]"]:
         assert quoted in text, quoted
         assert quoted in str(graph), quoted
+    assert "rate_graph([-1.5, 300.0], gas='H2_g')" in text
+    assert '--point=-1.5,300.0 --graph=h2.svg --gas=H2_g' in text
+    example = open(os.path.join(topics, 'explain_example.rst')).read()
+    section = example[example.index('As a graph'):]
+    tof = graph.nodes['TOF:H2_g'].value
+    ref = _graph(model, GC_POINT, gas='H2_g').nodes['TOF:H2_g'].value
+    for quoted, value in [
+            ('1.66e+07 1/s', '%.2e 1/s' % float(tof)),
+            ('6.7 times', '%.1f times' % (float(tof) / float(ref))),
+            ('lowers it by 0.450 eV', 'lowers it by %.3f eV' % -float(
+                [e for e in graph.inputs('G:H_s')
+                 if e.source == 'E:H_s'][0].label.split()[-1])),
+            ('theta = 0.638', 'theta = %.3f' % rates.species[0]['coverage']),
+            ('+0.775 eV', '%+.3f eV' % (graph.nodes['Gi:H_s'].value -
+                                        graph.nodes['G:H_s'].value)),
+            ('G_af = 0.029 eV', 'G_af = %.3f eV'
+             % graph.nodes['Gaf:1'].value)]:
+        assert quoted in section, quoted
+        assert quoted == value, (quoted, value)
 
 
 def test_sites(gc_work, co_model):
