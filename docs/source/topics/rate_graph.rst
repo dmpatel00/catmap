@@ -11,7 +11,7 @@ The numbers are the same as in :doc:`explaining_free_energies` and
    :width: 100%
 
    The TOF of H2 in the grand-canonical HER model of :doc:`explain_example`
-   at -1.0 V, and everything it is computed from.
+   at -1.5 V, where it is largest, and everything it is computed from.
 
 Stages
 ------
@@ -73,24 +73,37 @@ From Python
     from catmap.analyze import ModelExplainer
     explainer = ModelExplainer(model)
 
-    graph = explainer.rate_graph([-1.0, 300.0])            # whole model
-    graph = explainer.rate_graph([-1.0, 300.0], gas='H2_g')
-    graph = explainer.rate_graph([-1.0, 300.0], step=1)    # 0-based
+    graph = explainer.rate_graph([-1.5, 300.0])            # whole model
+    graph = explainer.rate_graph([-1.5, 300.0], gas='H2_g')
+    graph = explainer.rate_graph([-1.5, 300.0], step=1)    # 0-based
     print(graph)
 
 ``step`` and ``gas`` take one value or a list; together they give the
 union. A graph of the whole model is readable up to about 60 nodes; for
-larger models, draw one TOF or rate at a time. ``print(graph)`` lists the nodes stage by stage, each with its
-inputs and the operation on the edge:
+larger models, draw one TOF or rate at a time.
+
+Choose a point where the model is active: at a poisoned or inactive point
+the rates are tiny and the graph says little. For one TOF, the solved
+point where that gas is produced fastest is a good choice:
+
+.. code:: python
+
+    i = model.gas_names.index('H2_g')
+    point = max(model.production_rate_map, key=lambda e: float(e[1][i]))[0]
+    graph = explainer.rate_graph(point, gas='H2_g')
+
+For the HER model this is -1.5 V, the end of its voltage range.
+``print(graph)`` lists the nodes stage by stage, each with its inputs and
+the operation on the edge:
 
 .. code:: text
 
     Interactions
-      G'(H_s) = 0.000 eV
-          <- G(H_s) [interactions +0.490], coverages (steady state) [coverages]
+      G'(H_s) = -0.015 eV
+          <- G(H_s) [interactions +0.775], coverages (steady state) [coverages]
 
     State energy
-      G_IS[1] = 0.001 eV
+      G_IS[1] = -0.029 eV
           <- G'(H_s) [x 2]
 
 ``energy_shifts``, ``coverages``, ``rxn_parameters`` and ``resolve`` work
@@ -138,7 +151,7 @@ From the command line
 
 .. code:: bash
 
-    catmap explain alkaline_HER_gc.log --point=-1.0,300.0 --graph=h2.svg --gas=H2_g
+    catmap explain alkaline_HER_gc.log --point=-1.5,300.0 --graph=h2.svg --gas=H2_g
     catmap explain alkaline_HER_gc.log --graph=model.mmd      # structure only
 
 ``--step=N`` (0-based, repeatable) and ``--gas=NAME`` limit the graph;

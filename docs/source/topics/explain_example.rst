@@ -274,16 +274,20 @@ plot. ``--shift`` and ``--resolve`` work here as for the rates: with
 As a graph
 ----------
 
-``--graph`` draws the equations behind one TOF:
+``--graph`` draws the equations behind one TOF. A graph says most where
+the model is active, so this one is at -1.5 V, the point of the map with
+the largest H2 production (1.66e+07 1/s, 6.7 times the TOF at -1.0 V):
 
 .. code:: bash
 
-    catmap explain alkaline_HER_gc.log --point=-1.0,300.0 --graph=h2.svg --gas=H2_g
+    catmap explain alkaline_HER_gc.log --point=-1.5,300.0 --graph=h2.svg --gas=H2_g
 
-The figure on :doc:`rate_graph` is this graph. It shows that the TOF of H2
-comes only from the Tafel step, whose free energies come from G(H_s) after
-the grand-canonical correction (-0.150 eV) and the interactions
-(+0.490 eV). Within the Tafel step the voltage enters only through
+The figure on :doc:`rate_graph` is this graph. The TOF of H2 comes only
+from the Tafel step, whose free energies come from G(H_s): the
+grand-canonical correction lowers it by 0.450 eV (-0.150 eV at -1.0 V),
+and the interactions at the higher coverage (theta = 0.638) add
++0.775 eV. Two H atoms are then 0.029 eV below H2, so
+the Tafel step is slightly uphill (G_af = 0.029 eV), where at -1.0 V it
+was thermoneutral. Within the Tafel step the voltage enters only through
 G(H_s); it also acts through the coverages, which the Volmer step sets
 (the dashed edges).
-
