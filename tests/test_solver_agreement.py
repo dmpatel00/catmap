@@ -131,3 +131,44 @@ def test_solvers_agree_with_site_totals(tmp_path):
         for a, b in zip(rates[True][pt], rates[False][pt]):
             if max(abs(a), abs(b)) > 1e-30:
                 assert abs(a - b) <= 1e-6 * max(abs(a), abs(b)), (pt, a, b)
+
+
+@pytest.mark.parametrize("numbers_type", ["squared", "exponential"])
+def test_gauge_fixed_step_equals_pseudo_inverse_step(tmp_path, numbers_type):
+    """The LU (gauge-fixed) Newton step of the numbers solver is the
+    minimum-norm step given by the Moore-Penrose pseudo-inverse.
+    Checked on tutorial 3 (two sites, totals 0.05 and 0.95)."""
+    from catmap.solvers.numbers_solver import get_theta_converter, site_groups
+    from catmap.solvers.solver_base import NewtonRootNumbers
+    d = TUTORIALS / "3-refining_microkinetic_model"
+    m = _model(tmp_path, d / "CO_oxidation.mkm", [d / "energies.txt"],
+               numbers_type=numbers_type, resolution=2)
+    _run(m, tmp_path)
+    s = m.solver
+    pt, x_sol = m.numbers_map[0]
+    params = s.scaler.get_rxn_parameters(pt)
+    s._descriptors = pt
+    s._rxn_parameters = params
+    s.get_rate_constants(params, [0] * len(m.adsorbate_names))
+    conv = get_theta_converter(numbers_type)
+    kw = dict(adsorbate_names=m.adsorbate_names, site_names=m.site_names,
+              species_definitions=m.species_definitions, math_obj=mp)
+    # a point away from the solution, so that the step is not zero
+    x = mp.matrix([xi * mp.mpf("1.3") + mp.mpf("0.1") * (i % 3)
+                   for i, xi in enumerate(x_sol)])
+    theta = conv.change_x_to_theta(list(x), **kw)
+    fxn = -mp.matrix(s.ideal_steady_state_function(theta))
+    Jx = (s.ideal_steady_state_jacobian(theta)
+          * conv.get_conversion_matrix(list(x), mpfloat=mp.mpf, **kw))
+    newton = NewtonRootNumbers(
+        None, list(x), mp, mp.matrix, mp.mpf, mp.qr_solve,
+        verbose=0, fix_x_star=False, DEBUG=False, J=None, norm=None,
+        max_damping=10, conversion_function=None, dtheta_dx_function=None,
+        precision=m.decimal_precision, esites=len(m.site_names) - 1,
+        site_groups=site_groups(m.adsorbate_names, m.site_names,
+                                m.species_definitions),
+        numbers_type=numbers_type)
+    step_lu = newton.gauge_fixed_step(Jx, fxn, x)
+    step_svd = newton.moore_penrose_inverse(M=Jx) * fxn
+    assert mp.norm(step_lu) > 0
+    assert mp.norm(step_lu - step_svd) <= mp.mpf("1e-40") * mp.norm(step_svd)

@@ -272,6 +272,18 @@ def site_totals(site_names, species_definitions):
     return [species_definitions[site].get("total", 1) for site in site_names]
 
 
+def site_groups(adsorbate_names, site_names, species_definitions):
+    """Indices of the species of each site in the numbers vector
+    (adsorbates, then the free sites in site_names order without 'g').
+    The free site is the last index of its group."""
+    sites = [s for s in site_names if s != "g"]
+    species = list(adsorbate_names) + sites
+    groups = [[] for _ in sites]
+    for i, sp in enumerate(species):
+        groups[sites.index(species_definitions[sp]["site"])].append(i)
+    return groups
+
+
 def debug_writer(filename, writeout):
     with open(filename, "a") as csvfile:
         writer = csv.writer(
@@ -419,6 +431,9 @@ class SteadyStateNumbersSolver:
         solver_kwargs["total_coverage"] = sum(
             self._mpfloat(t) for t in site_totals(
                 [s for s in self.site_names if s != "g"], self.species_definitions))
+        solver_kwargs["site_groups"] = site_groups(
+            self.adsorbate_names, self.site_names, self.species_definitions)
+        solver_kwargs["numbers_type"] = self.numbers_type
         solver_kwargs["max_damping"] = self.max_damping_iterations
         solver_kwargs["DEBUG"] = self.DEBUG
         # Writes inner loop details to separate file
