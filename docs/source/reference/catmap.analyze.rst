@@ -15,6 +15,13 @@ catmap.analyze.analysis_base module
     :undoc-members:
     :show-inheritance:
 
+catmap.analyze.explain module
+-----------------------------
+
+.. automodule:: catmap.analyze.explain
+    :members:
+    :show-inheritance:
+
 catmap.analyze.matrix_map module
 --------------------------------
 
@@ -35,6 +42,13 @@ catmap.analyze.mechanism module
     :special-members:
     :inherited-members:
     :undoc-members:
+    :show-inheritance:
+
+catmap.analyze.rate_graph module
+--------------------------------
+
+.. automodule:: catmap.analyze.rate_graph
+    :members:
     :show-inheritance:
 
 catmap.analyze.scaling module
