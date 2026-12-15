@@ -262,7 +262,7 @@ class RateAnalysis:
 
     @property
     def steady_state_residual(self):
-        """Largest |dtheta/dt| of any adsorbate (1/s); ~0 at steady state."""
+        """Largest ``|dtheta/dt|`` of any adsorbate (1/s); ~0 at steady state."""
         return max([abs(s['dtheta_dt']) for s in self.species
                     if 'dtheta_dt' in s] or [0.0])
 
@@ -552,7 +552,7 @@ class GasTOF:
             for t in self.terms))
 
     def shares(self):
-        """Fraction of the summed |contributions| from each term."""
+        """Fraction of the summed absolute contributions from each term."""
         total = sum(abs(float(t.contribution)) for t in self.terms)
         return [abs(float(t.contribution)) / total if total else 0.0
                 for t in self.terms]
