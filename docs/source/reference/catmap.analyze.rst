@@ -44,6 +44,13 @@ catmap.analyze.mechanism module
     :undoc-members:
     :show-inheritance:
 
+catmap.analyze.mechanism_graph module
+-------------------------------------
+
+.. automodule:: catmap.analyze.mechanism_graph
+    :members:
+    :show-inheritance:
+
 catmap.analyze.rate_graph module
 --------------------------------
 
