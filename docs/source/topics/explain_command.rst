@@ -42,7 +42,7 @@ rates and TOFs (:doc:`rate_graph`), and ``--mechanism-graph=FILE`` the
 reaction network (:doc:`mechanism_graph`).
 
 ``--point`` is required except for ``--summary``, ``--equations``,
-``--graph`` and ``--mechanism-graph``. Use
+``--graph``, ``--mechanism-graph`` and ``--plot-network``. Use
 ``--point=-1.0,1.75`` (with ``=``) for negative values.
 
 Options
@@ -96,16 +96,22 @@ Options
     given (arrows in the net direction, line widths by net rate). Formats
     as for ``--graph``.
 
+``--plot-network=FILE``
+    Plot the reaction network of :doc:`mechanism_graph` with matplotlib
+    (adsorbates colored by coverage, steps and arrows by net rate) and save
+    it in any format matplotlib writes. No Graphviz needed. The values are
+    at ``--point`` if given.
+
 ``--hide=NAME``
-    With ``--mechanism-graph``, leave out a species that takes part in most
-    steps, e.g. ``--hide=pe_g``; each step lists the ones it consumes or
-    releases. Repeat for several species.
+    With ``--mechanism-graph`` or ``--plot-network``, leave out a species
+    that takes part in most steps, e.g. ``--hide=pe_g``; each step lists
+    the ones it consumes or releases. Repeat for several species.
 
 ``--shift=SPECIES=EV``
     Shift the free energy of an adsorbate or transition state, e.g.
     ``--shift=O-CO_s=-0.2``. Repeat for several species. Applies to
-    ``--rates``, ``--tof``, ``--path``, ``--plot``, ``--graph`` and
-    ``--mechanism-graph``.
+    ``--rates``, ``--tof``, ``--path``, ``--plot``, ``--graph``,
+    ``--mechanism-graph`` and ``--plot-network``.
 
 ``--resolve``
     With ``--shift``, solve the steady-state coverages for the shifted

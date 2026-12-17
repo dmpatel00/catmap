@@ -123,6 +123,57 @@ from the extension; ``.svg``, ``.png`` and ``.pdf`` need the Graphviz
 ``rate_forward``, ``rate_reverse``) and ``mechanisms`` (the entries of
 ``rxn_mechanisms`` that use it).
 
+Plotting with matplotlib
+------------------------
+
+``plot_mechanism_graph`` draws the same network as a matplotlib figure, in
+catmap's plot style and without Graphviz, for papers and talks:
+
+.. code:: python
+
+    ax = explainer.plot_mechanism_graph([2.0, 1.75], annotate='rate')
+    ax.figure.savefig('network.pdf')
+
+.. figure:: ../_static/mechanism_plot_CO.png
+   :width: 85%
+
+   ``plot_mechanism_graph([2.0, 1.75], annotate='rate')`` for the CO
+   oxidation model of the first figure.
+
+* Gases are boxes, with the consumed gases at the top and the products at
+  the bottom.
+* Adsorbates are filled by their coverage (log scale, blue), and steps are
+  numbered circles.
+* Each step and its arrows are colored by its net rate (log scale, light
+  to dark red) and widened by it as in the Graphviz drawing. Arrows follow
+  the net direction, and negligible steps are grey and dashed.
+* Two colorbars under the drawing give the rate and coverage scales.
+  Without a point, the plot shows the structure only, in grey.
+
+The options are those of ``mechanism_graph`` (``mechanism``, ``sites``,
+``hide`` and the what-if options) and:
+
+``ax``
+    Axes to draw on (default: a new figure sized to the network).
+
+``direction``
+    ``'TB'`` (top to bottom, default) or ``'LR'`` (left to right).
+
+``annotate``
+    ``'rate'``, ``'barrier'`` (``G_af / G_ar``) or ``'both'``, written next
+    to each step. Hidden species are always listed there (``+ H+ + e-``
+    for one a step consumes).
+
+``MechanismGraph.plot(ax=None, **options)`` draws a graph you already
+have; it also takes ``rate_cmap``, ``coverage_cmap``, ``colorbars``,
+``title`` and ``fontsize``.
+
+The layout is computed by catmap itself, in layers from the consumed gases
+to the products. Long edges are routed through the layers between their
+ends, and the order within each layer is chosen to reduce crossings. For
+networks with species that take part in most steps (``pe_g``,
+``ele_g``), ``hide`` makes the plot much easier to read.
+
 From the command line
 ---------------------
 
@@ -131,8 +182,11 @@ From the command line
     catmap explain CO_oxidation.log --point=2.0,1.75 --mechanism-graph=network.svg
     catmap explain CO_oxidation.log --mechanism-graph=network.mmd --mechanism=terraces
     catmap explain ORR.log --point=0.6,300 --mechanism-graph=orr.svg --hide=pe_g
+    catmap explain ORR.log --point=0.6,300 --plot-network=orr.pdf --hide=pe_g
 
-``--mechanism`` takes a name or 1-based steps (``1,1,2,3,3``),
+``--plot-network=FILE`` saves the matplotlib plot (any format matplotlib
+writes: .png, .pdf, .svg, ...). ``--mechanism`` takes a name or 1-based
+steps (``1,1,2,3,3``),
 ``--hide=NAME`` is repeatable, and ``--sites`` includes the free sites.
 ``--shift`` and ``--resolve`` apply to the values. See
 :doc:`explain_command`.

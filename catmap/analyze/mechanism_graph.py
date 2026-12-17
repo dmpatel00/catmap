@@ -27,6 +27,7 @@ import math
 from collections import Counter
 from dataclasses import dataclass, field
 
+from .labels import descriptor_label, species_label
 from .rate_graph import _num, save_graph
 
 __all__ = ['MechanismGraph', 'MechanismNode', 'MechanismEdge',
@@ -69,6 +70,8 @@ class MechanismNode:
     count: int = 1          # times the step is used in the mechanism
     reverse: bool = False   # drawn from products to reactants
     hidden: dict = field(default_factory=dict)   # hidden species: net
+    #: matplotlib (mathtext) label for plots, e.g. 'CO$_{2}$(g)', 'O*'
+    tex: str = ''
 
 
 @dataclass
@@ -101,6 +104,10 @@ class MechanismGraph:
     #: absolute net rate of the fastest step of the whole model (1/s), the
     #: reference for line widths and negligible steps
     rate_scale: float = None
+    #: matplotlib labels of the descriptors, for plot titles
+    descriptor_labels: list = None
+    #: matplotlib labels of the hidden species (``hide``)
+    hidden_labels: dict = field(default_factory=dict)
 
     @property
     def has_values(self):
@@ -377,6 +384,13 @@ class MechanismGraph:
                        step=e.step)
         return g
 
+    def plot(self, ax=None, **kwargs):
+        """Draw the graph with matplotlib (no Graphviz needed); see
+        ``catmap.analyze.network_plot.plot_mechanism_graph`` for the
+        options. Returns the axes."""
+        from .network_plot import plot_mechanism_graph
+        return plot_mechanism_graph(self, ax=ax, **kwargs)
+
     def render(self, filename, values=None):
         """Save the graph; the format follows the file extension, as for
         ``RateGraph.render`` (.dot, .mmd, or .svg/.png/.pdf with the
@@ -483,7 +497,8 @@ def build_mechanism_graph(model, explainer=None, descriptors=None,
             sp = '*_' + sp   # as in the reaction text
         nid = 'sp:%s' % sp
         if nid not in nodes:
-            nodes[nid] = MechanismNode(nid, kind, sp, name=sp)
+            nodes[nid] = MechanismNode(nid, kind, sp, name=sp,
+                                       tex=species_label(sp, model))
         return nid
 
     for i, (count, reverse) in used.items():
@@ -571,4 +586,7 @@ def build_mechanism_graph(model, explainer=None, descriptors=None,
         descriptor_names=list(model.descriptor_names),
         descriptors=None if rates is None else rates.descriptors,
         mechanism=name, notes=notes,
-        rate_scale=None if rates is None else rate_scale)
+        rate_scale=None if rates is None else rate_scale,
+        descriptor_labels=[descriptor_label(d, model)
+                           for d in model.descriptor_names],
+        hidden_labels={sp: species_label(sp, model) for sp in hide})
