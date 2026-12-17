@@ -51,6 +51,13 @@ catmap.analyze.mechanism_graph module
     :members:
     :show-inheritance:
 
+catmap.analyze.network_plot module
+----------------------------------
+
+.. automodule:: catmap.analyze.network_plot
+    :members:
+    :show-inheritance:
+
 catmap.analyze.rate_graph module
 --------------------------------
 

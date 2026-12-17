@@ -25,7 +25,8 @@ usage['explain'] = """catmap explain <log-or-mkm-file> --point=X,Y [options]
       --path          electronic and free energies along a mechanism
       --mechanism=M   with --path/--plot: a name from rxn_mechanisms or
                       1-based steps, e.g. 1,1,2,3,3 (default: the first);
-                      with --mechanism-graph, only these steps
+                      with --mechanism-graph/--plot-network, only these
+                      steps
       --plot=FILE     save plots of the corrections and the energy path
       --no-interactions   with --path/--plot: leave out adsorbate
                       interactions (included by default when the model
@@ -40,13 +41,19 @@ usage['explain'] = """catmap explain <log-or-mkm-file> --point=X,Y [options]
       --all-edges     with --graph, also draw the temperature edges into
                       every rate constant
       --sites         with --graph, include empty sites of zero energy;
-                      with --mechanism-graph, include the free sites
+                      with --mechanism-graph/--plot-network, include the
+                      free sites
       --mechanism-graph=FILE   save the reaction network: species and
                       steps as nodes; at --point (if given) with the
                       coverages and net rates, arrows in the net direction
                       and line widths by net rate. Formats as for --graph.
-      --hide=NAME     with --mechanism-graph, leave out a species that
-                      takes part in most steps, e.g. pe_g (repeatable)
+      --plot-network=FILE   plot the reaction network with matplotlib
+                      (any format matplotlib saves, no Graphviz needed):
+                      adsorbates colored by coverage, steps and arrows by
+                      net rate, at --point if given
+      --hide=NAME     with --mechanism-graph or --plot-network, leave out
+                      a species that takes part in most steps, e.g. pe_g
+                      (repeatable)
       --shift=SPECIES=EV   shift a free energy (repeatable; also for
                       --path and --plot)
       --resolve       re-solve the coverages for shifted energies
@@ -80,6 +87,7 @@ def get_options(args=None, get_parser=False):
     parser.add_option('--mechanism-graph', dest='mechanism_graph',
                       metavar='FILE')
     parser.add_option('--hide', action='append', default=[])
+    parser.add_option('--plot-network', dest='plot_network', metavar='FILE')
     parser.add_option('--all-edges', dest='all_edges', action='store_true',
                       default=False)
     parser.add_option('--sites', action='store_true', default=False)
@@ -180,18 +188,20 @@ def explain(setup_file, options, parser):
     sections_all = ('summary', 'equations', 'corrections', 'rates', 'tof',
                     'path')
     parts = [p for p in sections_all if getattr(options, p)]
+    network = options.mechanism_graph or options.plot_network
     if not parts and not options.plot and not options.graph and \
-            not options.mechanism_graph:
+            not network:
         parts = ['summary', 'equations', 'corrections', 'rates', 'tof']
     for flag, used in (('--step', options.step),
                        ('--all-edges', options.all_edges)):
         if used and not options.graph:
             parser.error('%s is an option of --graph.' % flag)
-    if options.sites and not (options.graph or options.mechanism_graph):
-        parser.error('--sites is an option of --graph and '
-                     '--mechanism-graph.')
-    if options.hide and not options.mechanism_graph:
-        parser.error('--hide is an option of --mechanism-graph.')
+    if options.sites and not (options.graph or network):
+        parser.error('--sites is an option of --graph, --mechanism-graph '
+                     'and --plot-network.')
+    if options.hide and not network:
+        parser.error('--hide is an option of --mechanism-graph and '
+                     '--plot-network.')
     point = None
     if options.point:
         try:
@@ -201,7 +211,8 @@ def explain(setup_file, options, parser):
                          'e.g. --point=1.0,1.75')
     elif set(parts) - {'summary', 'equations'} or options.plot:
         parser.error('--point is required (except with only --summary, '
-                     '--equations, --graph and --mechanism-graph).')
+                     '--equations, --graph, --mechanism-graph and '
+                     '--plot-network).')
     mechanism = None
     if options.mechanism:
         try:
@@ -297,6 +308,20 @@ def explain(setup_file, options, parser):
             sys.stderr.write('Saved %s (%d steps, %d species)\n'
                              % (options.mechanism_graph, len(graph.steps),
                                 len(graph.species)))
+        if options.plot_network:
+            import matplotlib
+            matplotlib.use('Agg')
+            import matplotlib.pyplot as plt
+            try:
+                ax = explainer.plot_mechanism_graph(
+                    point, mechanism=mechanism, sites=options.sites,
+                    hide=options.hide, **what_if)
+            except ValueError as e:
+                parser.error(str(e))
+            ax.figure.savefig(options.plot_network, dpi=150,
+                              bbox_inches='tight')
+            plt.close(ax.figure)
+            sys.stderr.write('Saved %s\n' % options.plot_network)
     rule = '\n\n' + '=' * 72 + '\n\n'
     return rule.join(sections)
 

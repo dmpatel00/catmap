@@ -1683,6 +1683,30 @@ class ModelExplainer:
                                      mechanism=mechanism, sites=sites,
                                      hide=hide, **what_if)
 
+    def plot_mechanism_graph(self, descriptors=None, mechanism=None,
+                             ax=None, sites=False, hide=(), direction='TB',
+                             annotate=None, **what_if):
+        """Plot the reaction network of ``mechanism_graph`` with matplotlib.
+
+        Gases are boxes (consumed at the top, produced at the bottom),
+        adsorbates are filled by their coverage and steps are numbered
+        circles; each step and its arrows are colored and widened by its
+        net rate, in its net direction. Colorbars give the scales. No
+        Graphviz is needed.
+
+        :param descriptors: Point for the values (default: the structure
+            only).
+        :param mechanism, sites, hide, what_if: as for ``mechanism_graph``.
+        :param ax: Axes to draw on (default: a new figure).
+        :param direction: ``'TB'`` (top to bottom) or ``'LR'``.
+        :param annotate: ``'rate'``, ``'barrier'`` or ``'both'`` to write
+            the net rate or barriers next to each step.
+        :returns: the axes.
+        """
+        graph = self.mechanism_graph(descriptors, mechanism=mechanism,
+                                     sites=sites, hide=hide, **what_if)
+        return graph.plot(ax=ax, direction=direction, annotate=annotate)
+
     # ------------------------------------------------------ energy path
     def _has_interactions(self):
         return self.model.adsorbate_interaction_model not in (None, 'ideal')
