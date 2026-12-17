@@ -11,6 +11,7 @@ Topics
   explaining_free_energies
   explain_command
   rate_graph
+  mechanism_graph
   explain_example
   thermodynamic_descriptors
   including_adsorbate_adsorbate_interactions

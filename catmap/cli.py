@@ -24,7 +24,8 @@ usage['explain'] = """catmap explain <log-or-mkm-file> --point=X,Y [options]
       --tof           turnover frequency of each gas, step by step
       --path          electronic and free energies along a mechanism
       --mechanism=M   with --path/--plot: a name from rxn_mechanisms or
-                      1-based steps, e.g. 1,1,2,3,3 (default: the first)
+                      1-based steps, e.g. 1,1,2,3,3 (default: the first);
+                      with --mechanism-graph, only these steps
       --plot=FILE     save plots of the corrections and the energy path
       --no-interactions   with --path/--plot: leave out adsorbate
                       interactions (included by default when the model
@@ -38,7 +39,14 @@ usage['explain'] = """catmap explain <log-or-mkm-file> --point=X,Y [options]
                       in --rates) and its inputs (repeatable)
       --all-edges     with --graph, also draw the temperature edges into
                       every rate constant
-      --sites         with --graph, include empty sites of zero energy
+      --sites         with --graph, include empty sites of zero energy;
+                      with --mechanism-graph, include the free sites
+      --mechanism-graph=FILE   save the reaction network: species and
+                      steps as nodes; at --point (if given) with the
+                      coverages and net rates, arrows in the net direction
+                      and line widths by net rate. Formats as for --graph.
+      --hide=NAME     with --mechanism-graph, leave out a species that
+                      takes part in most steps, e.g. pe_g (repeatable)
       --shift=SPECIES=EV   shift a free energy (repeatable; also for
                       --path and --plot)
       --resolve       re-solve the coverages for shifted energies
@@ -69,6 +77,9 @@ def get_options(args=None, get_parser=False):
     parser.add_option('--gas', action='append', default=[])
     parser.add_option('--step', action='append', default=[], type='int')
     parser.add_option('--graph', metavar='FILE')
+    parser.add_option('--mechanism-graph', dest='mechanism_graph',
+                      metavar='FILE')
+    parser.add_option('--hide', action='append', default=[])
     parser.add_option('--all-edges', dest='all_edges', action='store_true',
                       default=False)
     parser.add_option('--sites', action='store_true', default=False)
@@ -169,13 +180,18 @@ def explain(setup_file, options, parser):
     sections_all = ('summary', 'equations', 'corrections', 'rates', 'tof',
                     'path')
     parts = [p for p in sections_all if getattr(options, p)]
-    if not parts and not options.plot and not options.graph:
+    if not parts and not options.plot and not options.graph and \
+            not options.mechanism_graph:
         parts = ['summary', 'equations', 'corrections', 'rates', 'tof']
     for flag, used in (('--step', options.step),
-                       ('--all-edges', options.all_edges),
-                       ('--sites', options.sites)):
+                       ('--all-edges', options.all_edges)):
         if used and not options.graph:
             parser.error('%s is an option of --graph.' % flag)
+    if options.sites and not (options.graph or options.mechanism_graph):
+        parser.error('--sites is an option of --graph and '
+                     '--mechanism-graph.')
+    if options.hide and not options.mechanism_graph:
+        parser.error('--hide is an option of --mechanism-graph.')
     point = None
     if options.point:
         try:
@@ -185,7 +201,7 @@ def explain(setup_file, options, parser):
                          'e.g. --point=1.0,1.75')
     elif set(parts) - {'summary', 'equations'} or options.plot:
         parser.error('--point is required (except with only --summary, '
-                     '--equations and --graph).')
+                     '--equations, --graph and --mechanism-graph).')
     mechanism = None
     if options.mechanism:
         try:
@@ -270,6 +286,17 @@ def explain(setup_file, options, parser):
                     'A graph of %d nodes is hard to read; --gas=NAME or '
                     '--step=N draws only one TOF or rate and its inputs.\n'
                     % len(graph.nodes))
+        if options.mechanism_graph:
+            try:
+                graph = explainer.mechanism_graph(
+                    point, mechanism=mechanism, sites=options.sites,
+                    hide=options.hide, **what_if)
+                graph.render(options.mechanism_graph)
+            except (RuntimeError, ValueError) as e:
+                parser.error(str(e))
+            sys.stderr.write('Saved %s (%d steps, %d species)\n'
+                             % (options.mechanism_graph, len(graph.steps),
+                                len(graph.species)))
     rule = '\n\n' + '=' * 72 + '\n\n'
     return rule.join(sections)
 

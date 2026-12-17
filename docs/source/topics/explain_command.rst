@@ -38,10 +38,11 @@ Select sections with these options, e.g.
     catmap explain CO_oxidation.log --point=1.0,1.75 --path --plot=explain.png
 
 ``--graph=FILE`` saves the graph of the equations from the inputs to the
-rates and TOFs (:doc:`rate_graph`).
+rates and TOFs (:doc:`rate_graph`), and ``--mechanism-graph=FILE`` the
+reaction network (:doc:`mechanism_graph`).
 
-``--point`` is required except for ``--summary``, ``--equations`` and
-``--graph``. Use
+``--point`` is required except for ``--summary``, ``--equations``,
+``--graph`` and ``--mechanism-graph``. Use
 ``--point=-1.0,1.75`` (with ``=``) for negative values.
 
 Options
@@ -56,7 +57,8 @@ Options
 ``--mechanism=M``
     With ``--path`` or ``--plot``: a name from ``rxn_mechanisms`` or
     1-based steps, e.g. ``--mechanism=1,1,2,3,3`` (default: the model's
-    first mechanism, or all steps).
+    first mechanism, or all steps). With ``--mechanism-graph``, only these
+    steps (default: all).
 
 ``--plot=FILE``
     Save the correction and energy-path plots at ``--point`` to FILE.
@@ -86,12 +88,24 @@ Options
 
 ``--sites``
     With ``--graph``, include empty sites of zero energy, which are left
-    out by default.
+    out by default. With ``--mechanism-graph``, include the free sites.
+
+``--mechanism-graph=FILE``
+    Save the reaction network of :doc:`mechanism_graph`: species and steps
+    as nodes, with the coverages, net rates and barriers at ``--point`` if
+    given (arrows in the net direction, line widths by net rate). Formats
+    as for ``--graph``.
+
+``--hide=NAME``
+    With ``--mechanism-graph``, leave out a species that takes part in most
+    steps, e.g. ``--hide=pe_g``; each step lists the ones it consumes or
+    releases. Repeat for several species.
 
 ``--shift=SPECIES=EV``
     Shift the free energy of an adsorbate or transition state, e.g.
     ``--shift=O-CO_s=-0.2``. Repeat for several species. Applies to
-    ``--rates``, ``--tof``, ``--path``, ``--plot`` and ``--graph``.
+    ``--rates``, ``--tof``, ``--path``, ``--plot``, ``--graph`` and
+    ``--mechanism-graph``.
 
 ``--resolve``
     With ``--shift``, solve the steady-state coverages for the shifted

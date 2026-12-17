@@ -382,40 +382,49 @@ class RateGraph:
 
         :returns: the file name.
         """
-        ext = os.path.splitext(filename)[1].lower().lstrip('.')
-        if ext in ('dot', 'gv'):
-            text = self.to_dot(values, all_edges=all_edges)
-        elif ext in ('mmd', 'mermaid'):
-            text = self.to_mermaid(values, all_edges=all_edges)
-        elif not ext:
-            raise ValueError('Give the file an extension (.svg, .png, .pdf, '
-                             '.dot or .mmd) to choose the format.')
-        else:
-            return self._render_graphviz(filename, ext, values, all_edges)
-        with open(filename, 'w') as f:
-            f.write(text)
-        return filename
+        return save_graph(self, filename, values=values, all_edges=all_edges)
 
-    def _render_graphviz(self, filename, fmt, values, all_edges):
-        hint = ('Save a .dot or .mmd file instead, or install Graphviz '
-                '(https://graphviz.org/download/).')
-        try:
-            import graphviz
-        except ImportError as e:
-            raise RuntimeError('Drawing a .%s file needs the graphviz Python '
-                               'package. %s' % (fmt, hint)) from e
-        try:
-            graphviz.Source(self.to_dot(values, all_edges=all_edges)).render(
-                outfile=filename, format=fmt, cleanup=True)
-        except graphviz.ExecutableNotFound as e:
-            raise RuntimeError('Drawing a .%s file needs the Graphviz "dot" '
-                               'program, which was not found. %s'
-                               % (fmt, hint)) from e
-        # graphviz also writes the DOT source next to the output
-        source = os.path.splitext(filename)[0]
-        if os.path.isfile(source) and source != filename:
-            os.remove(source)
-        return filename
+
+def save_graph(graph, filename, **kwargs):
+    """Save ``graph`` (with ``to_dot`` and ``to_mermaid`` methods taking
+    ``kwargs``) in the format of the file extension; see
+    ``RateGraph.render``."""
+    ext = os.path.splitext(filename)[1].lower().lstrip('.')
+    if ext in ('dot', 'gv'):
+        text = graph.to_dot(**kwargs)
+    elif ext in ('mmd', 'mermaid'):
+        text = graph.to_mermaid(**kwargs)
+    elif not ext:
+        raise ValueError('Give the file an extension (.svg, .png, .pdf, '
+                         '.dot or .mmd) to choose the format.')
+    else:
+        return render_dot(graph.to_dot(**kwargs), filename, ext)
+    with open(filename, 'w') as f:
+        f.write(text)
+    return filename
+
+
+def render_dot(dot_text, filename, fmt):
+    """Draw DOT text into ``filename`` with the Graphviz ``dot`` program."""
+    hint = ('Save a .dot or .mmd file instead, or install Graphviz '
+            '(https://graphviz.org/download/).')
+    try:
+        import graphviz
+    except ImportError as e:
+        raise RuntimeError('Drawing a .%s file needs the graphviz Python '
+                           'package. %s' % (fmt, hint)) from e
+    try:
+        graphviz.Source(dot_text).render(outfile=filename, format=fmt,
+                                         cleanup=True)
+    except graphviz.ExecutableNotFound as e:
+        raise RuntimeError('Drawing a .%s file needs the Graphviz "dot" '
+                           'program, which was not found. %s'
+                           % (fmt, hint)) from e
+    # graphviz also writes the DOT source next to the output
+    source = os.path.splitext(filename)[0]
+    if os.path.isfile(source) and source != filename:
+        os.remove(source)
+    return filename
 
 
 # ---------------------------------------------------------------- builder

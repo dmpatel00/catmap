@@ -930,7 +930,10 @@ class ModelExplainer:
         base_cov = base_numbers = None
         if coverages is None:
             try:
-                model.mapper.get_point_output(descriptors)
+                # the solved point itself when the given one only differs by
+                # rounding (0.6 for 0.6000000000000001 of a linspace grid),
+                # so that the mapper reuses its coverages
+                model.mapper.get_point_output(self._solved_point(descriptors))
             except (ValueError, ZeroDivisionError, ArithmeticError) as e:
                 raise ValueError(
                     'CatMAP could not solve the steady state at %s (%s). '
@@ -1364,6 +1367,16 @@ class ModelExplainer:
         self._check_tof(rates, result)
         return TOFAnalysis(rates=rates, gases=result)
 
+    def _solved_point(self, descriptors):
+        """The point of the coverage map within 1e-9 of ``descriptors``
+        (as ``_lookup_map``), or ``descriptors``."""
+        for pt, _ in getattr(self.model, 'coverage_map', None) or []:
+            if len(pt) == len(descriptors) and all(
+                    abs(float(a) - float(b)) < 1e-9
+                    for a, b in zip(pt, descriptors)):
+                return list(pt)
+        return descriptors
+
     def _lookup_map(self, variable, descriptors):
         """Value of an output map at exactly this point, or None."""
         mapp = getattr(self.model, variable + '_map', None)
@@ -1638,6 +1651,37 @@ class ModelExplainer:
         from .rate_graph import build_rate_graph
         return build_rate_graph(self, descriptors, step=step, gas=gas,
                                 sites=sites, **what_if)
+
+    def mechanism_graph(self, descriptors=None, mechanism=None,
+                        sites=False, hide=(), **what_if):
+        """Reaction network: species and elementary steps as nodes.
+
+        Edges go from the reactants of each step to the step and from the
+        step to its products (``x 2`` for two of a species); species on
+        both sides of a step are left out. At a point the nodes carry the
+        steady state (coverages, gas pressures and net production, net
+        rates and barriers of the steps), arrows follow the net direction
+        of each step and the line width its net rate.
+
+        :param descriptors: Point for the values. Without it the graph is
+            the structure only, and does not need a solved model.
+        :param mechanism: Only the steps of this entry of
+            ``model.rxn_mechanisms``, or a list of steps in the same form
+            (1-based, negative for a step run in reverse).
+        :param sites: Include the free sites as species.
+        :param hide: Species to leave out of the drawing, e.g. ``'pe_g'``
+            or ``['ele_g', 'H2O_g']`` for species that take part in most
+            steps; each step lists the ones it consumes or releases.
+        :param what_if: ``energy_shifts``, ``coverages``,
+            ``rxn_parameters`` or ``resolve``, as for ``explain_rates``.
+        :returns: ``MechanismGraph``; ``print()`` it for a text listing,
+            or use ``to_dot()``, ``to_mermaid()``, ``to_networkx()`` or
+            ``render(filename)``.
+        """
+        from .mechanism_graph import build_mechanism_graph
+        return build_mechanism_graph(self.model, self, descriptors,
+                                     mechanism=mechanism, sites=sites,
+                                     hide=hide, **what_if)
 
     # ------------------------------------------------------ energy path
     def _has_interactions(self):
