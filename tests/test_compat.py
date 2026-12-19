@@ -240,3 +240,15 @@ def test_echem_transition_states_she_vs_rhe(tmp_path, monkeypatch, T):
             assert diff == pytest.approx(expected, rel=1e-9), s
         else:
             assert diff == pytest.approx(0, abs=1e-12), s
+
+
+def test_singular_reference_set_is_invalid():
+    """A singular set of atomic references raised AttributeError
+    (np.linalg.linalg is gone in numpy 2) instead of ValueError, so models
+    with C, O and H gases such as CO, H2O, H2 and C2H4 failed to load."""
+    from catmap.functions import convert_formation_energies
+    compositions = {'CH4_g': {'C': 1, 'H': 4}, 'C2H8_g': {'C': 2, 'H': 8}}
+    with pytest.raises(ValueError, match='not valid'):
+        convert_formation_energies({'CH4_g': 0.0, 'C2H8_g': 0.0},
+                                   {'C': 'CH4_g', 'H': 'C2H8_g'},
+                                   compositions)
