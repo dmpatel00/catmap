@@ -423,9 +423,11 @@ class MechanismAnalysis(MechanismPlot,ReactionModelWrapper,MapPlot):
         """
         Creates a directed acyclic graph corresponding
         to the reaction nework.  Leaves out the surface
-        states.
-        
-        :param mechanism: mechanism to select for the graph
+        states. ``ModelExplainer.mechanism_graph`` draws the same network
+        with a node per step and, at a point, the steady state.
+
+        :param mechanism: name of the mechanism (in rxn_mechanisms, whose
+                          steps are 1-based) to select for the graph
 
         :param filename: filename for output
 
@@ -436,10 +438,13 @@ class MechanismAnalysis(MechanismPlot,ReactionModelWrapper,MapPlot):
                            transition states from graph
         """
         if mechanism is not None:
-            el_rxns = [self.elementary_rxns[i] for i in 
-                       set(self.rxn_mechanisms.get(mechanism))]
+            el_rxns = [self.elementary_rxns[i] for i in sorted(
+                {abs(st) - 1 for st in self.rxn_mechanisms.get(mechanism)})]
         else:
             el_rxns = self.elementary_rxns
+        # copies: leaving out the transition states must not change the
+        # model's reactions
+        el_rxns = [list(el_rxn) for el_rxn in el_rxns]
 
         # Create the dag
         dot = Digraph(comment=mechanism)
@@ -456,7 +461,7 @@ class MechanismAnalysis(MechanismPlot,ReactionModelWrapper,MapPlot):
 
         # Add rxn steps
         for el_rxn in el_rxns:
-            if exclude_ts:
+            if exclude_ts and len(el_rxn) == 3:
                 el_rxn.pop(1)
             for n in range(len(el_rxn) - 1):
                 for path in product(el_rxn[n], el_rxn[n+1]):

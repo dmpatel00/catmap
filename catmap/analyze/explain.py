@@ -262,7 +262,7 @@ class RateAnalysis:
 
     @property
     def steady_state_residual(self):
-        """Largest |dtheta/dt| of any adsorbate (1/s); ~0 at steady state."""
+        """Largest ``|dtheta/dt|`` of any adsorbate (1/s); ~0 at steady state."""
         return max([abs(s['dtheta_dt']) for s in self.species
                     if 'dtheta_dt' in s] or [0.0])
 
@@ -552,7 +552,7 @@ class GasTOF:
             for t in self.terms))
 
     def shares(self):
-        """Fraction of the summed |contributions| from each term."""
+        """Fraction of the summed absolute contributions from each term."""
         total = sum(abs(float(t.contribution)) for t in self.terms)
         return [abs(float(t.contribution)) / total if total else 0.0
                 for t in self.terms]
@@ -930,7 +930,10 @@ class ModelExplainer:
         base_cov = base_numbers = None
         if coverages is None:
             try:
-                model.mapper.get_point_output(descriptors)
+                # the solved point itself when the given one only differs by
+                # rounding (0.6 for 0.6000000000000001 of a linspace grid),
+                # so that the mapper reuses its coverages
+                model.mapper.get_point_output(self._solved_point(descriptors))
             except (ValueError, ZeroDivisionError, ArithmeticError) as e:
                 raise ValueError(
                     'CatMAP could not solve the steady state at %s (%s). '
@@ -1364,6 +1367,16 @@ class ModelExplainer:
         self._check_tof(rates, result)
         return TOFAnalysis(rates=rates, gases=result)
 
+    def _solved_point(self, descriptors):
+        """The point of the coverage map within 1e-9 of ``descriptors``
+        (as ``_lookup_map``), or ``descriptors``."""
+        for pt, _ in getattr(self.model, 'coverage_map', None) or []:
+            if len(pt) == len(descriptors) and all(
+                    abs(float(a) - float(b)) < 1e-9
+                    for a, b in zip(pt, descriptors)):
+                return list(pt)
+        return descriptors
+
     def _lookup_map(self, variable, descriptors):
         """Value of an output map at exactly this point, or None."""
         mapp = getattr(self.model, variable + '_map', None)
@@ -1599,6 +1612,100 @@ class ModelExplainer:
                         'thermal', mode)
                 out.append((name, why))
         return out
+
+    # -------------------------------------------------------- rate graph
+    def rate_graph(self, descriptors=None, step=None, gas=None,
+                   sites=False, **what_if):
+        """Dependency graph from the model inputs to the rates and TOFs.
+
+        Nodes are the quantities of the rate calculation, in stages:
+        inputs (descriptors, temperature), electronic energies E, free
+        energies G, G' with adsorbate interactions, the initial,
+        transition and final state energies of each step, barriers, rate
+        constants, rates and turnover frequencies. An edge means "is used
+        to compute" and names the operation (correction mode, sum, max,
+        ...). The steady-state coverages are one node with ``feedback``
+        edges.
+
+        Inputs to free energies come from the scaler and the recorded
+        thermodynamic corrections; free energies to rates are read from
+        the compiled ``rate_constants`` and ``elementary_rates`` functions,
+        and rates to TOFs follow ``explain_tof``.
+
+        :param descriptors: Point for the node values. Without it the graph
+            has no values; its structure is taken at the model's first
+            solved point.
+        :param step: Only this step's rate (0-based, as in
+            ``explain_rates``) and what it is computed from. A list for
+            several steps.
+        :param gas: Only this gas's TOF and what it is computed from. A list
+            for several gases. Combined with ``step``, the union.
+        :param sites: Include the energies of empty sites even when they
+            are 0 (the usual case); by default those are left out.
+        :param what_if: ``energy_shifts``, ``coverages``, ``rxn_parameters``
+            or ``resolve``, as for ``explain_rates``.
+        :returns: ``RateGraph``; ``print()`` it for a text listing, or use
+            ``to_dot()``, ``to_mermaid()``, ``to_networkx()`` or
+            ``render(filename)``.
+        """
+        from .rate_graph import build_rate_graph
+        return build_rate_graph(self, descriptors, step=step, gas=gas,
+                                sites=sites, **what_if)
+
+    def mechanism_graph(self, descriptors=None, mechanism=None,
+                        sites=False, hide=(), **what_if):
+        """Reaction network: species and elementary steps as nodes.
+
+        Edges go from the reactants of each step to the step and from the
+        step to its products (``x 2`` for two of a species); species on
+        both sides of a step are left out. At a point the nodes carry the
+        steady state (coverages, gas pressures and net production, net
+        rates and barriers of the steps), arrows follow the net direction
+        of each step and the line width its net rate.
+
+        :param descriptors: Point for the values. Without it the graph is
+            the structure only, and does not need a solved model.
+        :param mechanism: Only the steps of this entry of
+            ``model.rxn_mechanisms``, or a list of steps in the same form
+            (1-based, negative for a step run in reverse).
+        :param sites: Include the free sites as species.
+        :param hide: Species to leave out of the drawing, e.g. ``'pe_g'``
+            or ``['ele_g', 'H2O_g']`` for species that take part in most
+            steps; each step lists the ones it consumes or releases.
+        :param what_if: ``energy_shifts``, ``coverages``,
+            ``rxn_parameters`` or ``resolve``, as for ``explain_rates``.
+        :returns: ``MechanismGraph``; ``print()`` it for a text listing,
+            or use ``to_dot()``, ``to_mermaid()``, ``to_networkx()`` or
+            ``render(filename)``.
+        """
+        from .mechanism_graph import build_mechanism_graph
+        return build_mechanism_graph(self.model, self, descriptors,
+                                     mechanism=mechanism, sites=sites,
+                                     hide=hide, **what_if)
+
+    def plot_mechanism_graph(self, descriptors=None, mechanism=None,
+                             ax=None, sites=False, hide=(), direction='TB',
+                             annotate=None, **what_if):
+        """Plot the reaction network of ``mechanism_graph`` with matplotlib.
+
+        Gases are boxes (consumed at the top, produced at the bottom),
+        adsorbates are filled by their coverage and steps are numbered
+        circles; each step and its arrows are colored and widened by its
+        net rate, in its net direction. Colorbars give the scales. No
+        Graphviz is needed.
+
+        :param descriptors: Point for the values (default: the structure
+            only).
+        :param mechanism, sites, hide, what_if: as for ``mechanism_graph``.
+        :param ax: Axes to draw on (default: a new figure).
+        :param direction: ``'TB'`` (top to bottom) or ``'LR'``.
+        :param annotate: ``'rate'``, ``'barrier'`` or ``'both'`` to write
+            the net rate or barriers next to each step.
+        :returns: the axes.
+        """
+        graph = self.mechanism_graph(descriptors, mechanism=mechanism,
+                                     sites=sites, hide=hide, **what_if)
+        return graph.plot(ax=ax, direction=direction, annotate=annotate)
 
     # ------------------------------------------------------ energy path
     def _has_interactions(self):
