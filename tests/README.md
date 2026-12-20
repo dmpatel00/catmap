@@ -26,6 +26,21 @@ The models and their settings are defined in `tutorial_models.py`:
 | `ORR_thermo`                  | electrochemistry/ORR_thermo        | tutorial settings | none |
 | `ORR_scaling`                 | electrochemistry/ORR_scaling       | resolution [9, 1] | ~40 s |
 | `electrons`                   | electrochemistry/electrons         | tutorial settings | none |
+| `alkaline_HER_Pt`             | regression_models/alkaline_HER/Pt  | resolution [11, 3] | none |
+| `alkaline_HER_pH13_<metal>`   | regression_models/alkaline_HER/<metal> | 21 voltages | ~7-13 s each |
+
+The `alkaline_HER` models are not tutorials: they are the alkaline HER
+models of Patel et al., Electrochim. Acta (2025),
+doi:10.1016/j.electacta.2025.147476, taken from `results/<metal>` of
+https://github.com/CatTheoryDTU/Alkaline_HER_descriptors with only the
+file paths changed. The eight metals (Ag, Au, Cu, Ir, Ni, Pd, Pt, Rh)
+share the mechanism and differ in energies and transfer coefficients.
+`alkaline_HER_Pt` runs Pt on a coarse voltage x pH map (fast only).
+`alkaline_HER_pH13_<metal>` runs each metal at pH 13 over the paper's
+voltage range, with the paper's 201 voltages in the slow test (about
+70 s for all eight). These models also compare degrees of rate control;
+at points where every production rate is below `RATE_CONTROL_MIN_RATE`
+(1e-8) these are finite-difference noise and are stored as NaN.
 
 The fast tests (about a minute in total) run by default and in CI. The
 slow tests run the tutorial settings unchanged; they are skipped unless
@@ -54,4 +69,6 @@ explanation of why the results changed. Each file has one descriptor
 point per line, so `git diff` shows which points moved.
 
 To add a model, add an entry to `MODELS` in `tutorial_models.py` and
-create its references with the command above.
+create its references with the command above. Models that are not
+tutorials go in `regression_models/<name>/` with `root=EXTRA_MODELS` in
+their entry; `slow=False` makes an entry fast-only.
