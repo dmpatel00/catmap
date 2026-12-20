@@ -1,0 +1,115 @@
+# pH and interaction_strength are set at the top of this file by
+# tests/tutorial_models.py (mkm_vars); upstream they come from input_master.py.
+
+# General settings - usually unchanged
+scaler = 'ThermodynamicScaler'
+descriptor_names= ['voltage', 'temperature']
+#descriptor_ranges= [[-1.5,0],[3,8]]
+descriptor_ranges= [[-1.8,-0.9],[300,300]]
+#temperature = 300.
+#resolution=[15,15]
+resolution=[19,1]
+
+
+gas_thermo_mode = 'frozen_gas'
+adsorbate_thermo_mode = 'frozen_adsorbate'
+#electrochemical_thermo_mode = "simple_electrochemical"
+electrochemical_thermo_mode = 'surface_charge_density'
+
+# solver settings
+decimal_precision = 100
+tolerance = 1e-25
+max_rootfinding_iterations = 200
+max_bisections = 3
+
+# Reaction network
+rxn_expressions=[
+'H2CCO_100 + 4ele_g + 3H2O_g <-> C2H4_g + 4OH_g + 2*_100;', #OHCCH2_100 + OH_g; beta=0.40413623839267526',   #23
+'*_100 + ele_g + H2O_g <-> H2O-ele_100 <-> H_100 + OH_g; beta=0.43516785821339593',   #1
+'2CO_100 <-> CO-CO_100 <-> OCCO_100',   #beta is defined for CO-CO_100 below
+'OCCO_100 + ele_g + H2O_g <-> OCCO-H2O-ele_100 <-> OCCOH_100 + OH_g; beta=0.9128381777853191',   #5
+'OCCO_100 + ele_g + H_dl <-> OCCOH_100 + *_dl',   #5
+'OCCOH_100 + ele_g <-> OCCOH-ele_100 <-> CCO_100 + OH_g; beta=0.7187360031419922 ',   #9
+#'OCCOH_100 + ele_g <-> CCO_100 + OH_g',   #9
+#'OCCOH_100 + ele_g + H_dl <-> CCO_100 + H2O_g + *_dl;',   #9
+'CCO_100 + ele_g + H2O_g <-> CCO-H2O-ele_100 <-> HCCO_100 + OH_g; beta=0.627045136433849',   #13
+#'CCO_100 + ele_g + H2O_g <-> HCCO_100 + OH_g',   #13
+#'CCO_100 + ele_g + H_dl <-> HCCO_100 + *_dl',   #13
+'HCCO_100 + ele_g + H2O_g <-> HCCO-H2O-ele_100 <-> H2CCO_100 + OH_g; beta=0.49563402598287204',   #17
+#'HCCO_100 + ele_g + H2O_g <-> H2CCO_100 + OH_g',   #17
+#'HCCO_100 + ele_g + H_dl <-> H2CCO_100 + *_dl',   #17
+'H2O_g + ele_g + H_100 -> H2_g + *_100 + OH_g',     # Heyrovsky 2
+'H_100 + H_100 -> H2_g + 2*_100',     # Tafel 3
+'CO_g + *_100 <-> CO_100',
+'H_g + *_dl <-> H_dl' #; prefactor=5',
+]
+
+# Standard rate parameter settings - usually not changed
+prefactor_list = [1e13]*len(rxn_expressions)  #Heine: prefactor for CO is 1e8
+beta = 0.5
+
+# Cu - CO2 reduction input file settings
+input_file = 'formation_energies_for_catmap.txt'
+surface_names = ['Cu']
+
+# Electrochemical settings - usually not changed
+potential_reference_scale = 'SHE'
+
+species_definitions = {}
+# pressures
+#species_definitions['H_g'] = {'pressure':1.0}
+species_definitions['ele_g'] = {'pressure':1.0, 'composition':{}}
+species_definitions['CO_g'] = {'pressure':1.0}
+species_definitions['H2_g'] = {'pressure':0.0}
+species_definitions['H2O_g'] = {'pressure':0.035}
+species_definitions['C2H4_g'] = {'pressure':0.0}
+species_definitions['OH_g'] = {'pressure':0.0}
+
+#sites
+#pH=13
+c_HP = 10**((-1)*pH)
+data_file = str(pH)+'.pkl'
+
+#species_definitions = {}
+# sites
+species_definitions['dl'] = {'site_names': ['dl'], 'total':c_HP}
+species_definitions['100'] = {'site_names': ['100'], 'total':1.0}
+species_definitions['100']['interaction_response_parameters'] = {'cutoff':0.25,'smoothing':0.05}
+
+# interaction model
+adsorbate_interaction_model = 'first_order' #use "single site" interaction model
+interaction_response_function = 'smooth_piecewise_linear' #use "smooth piecewise linear" interactions
+interaction_fitting_mode = None
+cross_interaction_mode = 'geometric_mean' #use geometric mean for cross parameters
+
+eHCO=0.7274*interaction_strength
+eCO=2.4670*interaction_strength
+eH=0.0
+
+
+species_definitions['CO_100'] = { 'self_interaction_parameter':[eCO],'cross_interaction_parameters':{'H_100': [eHCO]}}
+
+species_definitions['H_100'] = { 'self_interaction_parameter':[eH],'cross_interaction_parameters':{'CO_100': [eHCO]}}
+
+species_definitions['OCCO_100'] = {'self_interaction_parameter':[eCO],
+    'cross_interaction_parameters':{'CO_100': [eCO],'H_100': [eHCO]},'n_sites':2}
+
+
+for sp in ['H2O-ele_100','CO_100']:
+    species_definitions[sp] = species_definitions['CO_100'].copy()
+
+for sp in ['CO-CO_100','OCCO-H2O-ele_100','OCCOH_100','OCCOH-ele_100','CCO_100',
+           'CCO-H2O-ele_100','HCCO_100','HCCO-H2O-ele_100','H2CCO_100']:
+    species_definitions[sp] = species_definitions['OCCO_100'].copy()
+
+sigma_input = ['CH', 1]
+Upzc = 0.00
+species_definitions['CO_100']['sigma_params']=[0.05936997131538682,-0.7927325843768538]
+species_definitions['H_100']['sigma_params']=[-0.017702144503487446,0.18236261074459292]
+species_definitions['CO-CO_100']['sigma_params']=[0.33916573662536076, -1.636451601876846]
+species_definitions['OCCO_100']['sigma_params']=[0.6158952864463326,-2.784172003212185]
+species_definitions['OCCOH_100']['sigma_params']=[0.4884538617422778,-2.3643771452121016]
+species_definitions['CCO_100']['sigma_params']=[0.18128465443997452,-2.1548819114372555]
+species_definitions['HCCO_100']['sigma_params']=[-0.01233728737986181,-1.2783414629964143]
+species_definitions['H2CCO_100']['sigma_params']=[0.05814520404008808,-1.7888828953124492]
+
