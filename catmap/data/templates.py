@@ -283,35 +283,20 @@ def interaction_function(coverages,energies,interaction_vector,F,include_derivat
         Es.append(E_i)
 
         if include_derivatives:
+#            dE_i/dtheta_n = F_n*epsilon_in + sum over j on the site of n of
+#            dF_j*epsilon_ij*theta_j. The sum only depends on the site of n,
+#            so it is computed once per site (O(n) per species, O(n^2) total).
+            df_site_sums = {}
+            for j,theta_j in enumerate(coverages):
+                df_site_sums[sites[j]] = (df_site_sums.get(sites[j],0)
+                                          + df_vector[j]*epsilon_vector[j]*theta_j)
             diff_vector = []
             for n,theta_n in enumerate(coverages):
-                df_sum = 0
-                f_sum = 0
+                f_sum = f_vector[n]*epsilon_vector[n]
                 if n in coverage_exclude_idxs:
-                    for j,theta_j in enumerate(coverages):
-                        f = f_vector[j]
-                        ep = epsilon_vector[j]
-                        if j==n:
-                            delta = 1
-                        else:
-                            delta = 0
-                        f_sum += f*ep*delta
+                    diff_vector.append(f_sum)
                 else:
-                    for j,theta_j in enumerate(coverages):
-                        df= df_vector[j]
-                        f = f_vector[j]
-                        ep = epsilon_vector[j]
-                        if j==n:
-                            delta = 1
-                        else:
-                            delta = 0
-                        if sites[j] == sites[n]:
-                            dsum = 1
-                        else:
-                            dsum = 0
-                        df_sum += df*dsum*ep*theta_j
-                        f_sum += f*ep*delta
-                diff_vector.append(df_sum+f_sum)
+                    diff_vector.append(df_site_sums[sites[n]]+f_sum)
             dEs.append(diff_vector)
         else:
             dEs = None
