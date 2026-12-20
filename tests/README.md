@@ -18,7 +18,7 @@ The models and their settings are defined in `tutorial_models.py`:
 | Model                         | Tutorial                           | Fast test   | Slow test |
 | ----------------------------- | ---------------------------------- | ----------- | --------- |
 | `CO_oxidation`                | 2-creating_microkinetic_model      | resolution 6 | ~30 s    |
-| `CO_oxidation_refined`        | 3-refining_microkinetic_model      | resolution 5 | ~8 min   |
+| `CO_oxidation_refined`        | 3-refining_microkinetic_model      | resolution 5 | ~3 min   |
 | `CO_oxidation_TP_descriptors` | thermodynamic_descriptors          | resolution 6 | ~30 s    |
 | `CO_oxidation_interactions`   | including_adsorbate_interactions   | resolution 5 | ~2 min   |
 | `EtOH_second_order`           | second_order_interactions          | resolution 3 | ~2.5 min |
