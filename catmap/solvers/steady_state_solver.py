@@ -421,24 +421,60 @@ class SteadyStateSolver(MeanFieldSolver, SteadyStateNumbersSolver):
         return residual
 
 
-    def interacting_steady_state_function(self, coverages):
+    def _template_inputs(self):
+        """The float inputs of the compiled rate functions (reaction
+        parameters, gas pressures, gas and site energies, temperature)
+        converted to self._mpfloat, cached until one of them changes.
+
+        Inside the compiled functions these floats are multiplied with and
+        added to mpf numbers millions of times, and mpmath converts the
+        float on every such operation. Converting them once per point gives
+        the same numbers (a float converts to mpf exactly) at a fraction of
+        the cost.
         """
-            :TODO:
-        """
-        # Flatten the rxn_parameters
         rxn_parameters = self._rxn_parameters
         for i, param in enumerate(rxn_parameters):
             if isinstance(param, np.ndarray):
                 rxn_parameters[i] = param[0]
-        memo = tuple(rxn_parameters) + tuple(self._gas_energies) + \
+        key = (tuple(rxn_parameters), tuple(self._gas_energies),
+               tuple(self._site_energies), tuple(self.gas_pressures),
+               self.temperature)
+        cached = getattr(self, '_template_inputs_cache', None)
+        if cached is None or cached[0] != key:
+            mpf = self._mpfloat
+            values = ([mpf(v) for v in rxn_parameters],
+                      [mpf(v) for v in self.gas_pressures],
+                      [mpf(v) for v in self._gas_energies],
+                      [mpf(v) for v in self._site_energies],
+                      mpf(self.temperature))
+            cached = (key, values)
+            self._template_inputs_cache = cached
+        return cached[1]
+
+    def _template_pressures(self):
+        """self.gas_pressures converted to self._mpfloat (cached)."""
+        key = tuple(self.gas_pressures)
+        cached = getattr(self, '_template_pressures_cache', None)
+        if cached is None or cached[0] != key:
+            cached = (key, [self._mpfloat(v) for v in self.gas_pressures])
+            self._template_pressures_cache = cached
+        return cached[1]
+
+    def interacting_steady_state_function(self, coverages):
+        """
+            :TODO:
+        """
+        rxn_parameters, p, gas_energies, site_energies, T = \
+            self._template_inputs()
+        memo = tuple(self._rxn_parameters) + tuple(self._gas_energies) + \
                 tuple(self._site_energies) + tuple(coverages) + tuple(self.gas_pressures+[self.temperature])
         if memo in self._steady_state_memoize:
             return self._steady_state_memoize[memo]
         else:
             c = self.interacting_mean_field_steady_state(
-                    self._rxn_parameters,coverages,self.gas_pressures,
-                    self._gas_energies, self._site_energies,
-                    self.temperature,self.interaction_response_function,
+                    rxn_parameters,coverages,p,
+                    gas_energies, site_energies,
+                    T,self.interaction_response_function,
                     self._mpfloat, self._matrix,self._math.exp,self._math.sqrt)
             self._steady_state_memoize[memo] = c
             return c
@@ -453,7 +489,7 @@ class SteadyStateSolver(MeanFieldSolver, SteadyStateNumbersSolver):
             return self._steady_state_memoize[memo]
         else:
             c = self.ideal_mean_field_steady_state(
-                    self._kf,self._kr,coverages,self.gas_pressures,
+                    self._kf,self._kr,coverages,self._template_pressures(),
                     self._mpfloat, self._matrix)
             self._steady_state_memoize[memo] = c
             return c
@@ -463,10 +499,12 @@ class SteadyStateSolver(MeanFieldSolver, SteadyStateNumbersSolver):
             :TODO:
         """
 
+        rxn_parameters, p, gas_energies, site_energies, T = \
+            self._template_inputs()
         J = self.interacting_mean_field_jacobian(
-                self._rxn_parameters,coverages,self.gas_pressures,
-                self._gas_energies,self._site_energies,
-                self.temperature,self.interaction_response_function,
+                rxn_parameters,coverages,p,
+                gas_energies,site_energies,
+                T,self.interaction_response_function,
                 self._mpfloat, self._matrix,self._math.exp,self._math.sqrt)
         return J
 
@@ -475,7 +513,7 @@ class SteadyStateSolver(MeanFieldSolver, SteadyStateNumbersSolver):
             :TODO:
         """
         J = self.ideal_mean_field_jacobian(
-                self._kf,self._kr,coverages,self.gas_pressures,
+                self._kf,self._kr,coverages,self._template_pressures(),
                 self._mpfloat, self._matrix)
         return J
 
