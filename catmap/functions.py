@@ -533,6 +533,17 @@ def numerical_jacobian(f, x, matrix, h = 1e-10,diff_idxs=None):
             J[i,j] = Jj[i]
     return J
 
+def row_of_max(values, rows, top):
+    """
+    The entry of rows at the position of top in values (the first one if
+    it occurs more than once), where top is max(values).
+
+    Used by the generated rate_constants function to pick the derivatives
+    of the state that sets the barrier. The C backend replaces it with a
+    version that works on symbolic numbers.
+    """
+    return rows[values.index(top)]
+
 def smooth_piecewise_linear(theta_tot,slope=1,cutoff=0.25,smoothing=0.05):
     """
     Smooth piecewise linear function.

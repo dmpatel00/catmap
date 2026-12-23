@@ -7,6 +7,7 @@ import catmap
 from catmap import griddata
 from string import Template
 from . import functions
+from .functions import row_of_max  # used by the generated functions
 import re
 from .data import regular_expressions
 string2symbols = catmap.string2symbols
@@ -400,6 +401,7 @@ class ReactionModel:
                 decimal_precision = 75,
                 verbose = 1,
                 use_numbers_solver = True,
+                solver_backend = 'python',
                 max_damping_iterations = 10,
                 fix_x_star = False,
                 data_file = 'data.pkl',

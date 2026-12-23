@@ -105,7 +105,6 @@ def rate_constants(rxn_parameters,theta,gas_energies,site_energies,T,F,mpf,matri
     for i in range(n_rxns):
         G_list = [G_IS[i],G_FS[i],G_TS[i]]
         G_TS_i = max(G_list)
-        max_idx = G_list.index(G_TS_i)
         G_af[i] = G_TS_i - G_IS[i]
         G_ar[i] = G_TS_i - G_FS[i]
         kf = prefactor_list[i]*mpexp(-G_af[i]/(kB*T))
@@ -115,7 +114,7 @@ def rate_constants(rxn_parameters,theta,gas_energies,site_energies,T,F,mpf,matri
         kfs.append(kf)
         krs.append(kr)
         if include_derivatives:
-            dG_TS_i = [dG_IS[i],dG_FS[i],dG_TS[i]][max_idx]
+            dG_TS_i = row_of_max(G_list,[dG_IS[i],dG_FS[i],dG_TS[i]],G_TS_i)
 
             dG_TS_i = list(dG_TS_i[:n_adsorbates])
             dG_IS_i = list(dG_IS[i][:n_adsorbates])

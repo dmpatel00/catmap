@@ -147,9 +147,10 @@ def _point_key(descriptors):
     return ','.join('{:.8g}'.format(float(d)) for d in descriptors)
 
 
-def run_model(name, workdir, tier='fast'):
+def run_model(name, workdir, tier='fast', attrs=None):
     """Run tutorial model `name` in `workdir` and return its results as
     {variable: {'labels': ..., 'points': {descriptor_key: [floats]}}}.
+    attrs: model attributes that override those of the spec.
 
     Optional entries of the model spec:
     - mkm_vars: {name: value} assignments put at the top of the copied
@@ -186,6 +187,8 @@ def run_model(name, workdir, tier='fast'):
                 if tier == 'fast':
                     for k, v in (spec['fast'] or {}).items():
                         setattr(model, k, v)
+                for k, v in (attrs or {}).items():
+                    setattr(model, k, v)
                 if ramp_attr:
                     setattr(model, ramp_attr, value)
                 model.data_file = str(workdir / 'out.pkl')
