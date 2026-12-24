@@ -244,7 +244,8 @@ variants of each class are listed below. Required attributes are
       fix\_x\_star, the Python solver is used. If the headers are in an
       unusual place, set the environment variables CFLAGS and LDFLAGS.
       The compiled library is kept in ~/.cache/catmap (or
-      CATMAP\_CACHE\_DIR). Defaults to 'python'. [string]
+      CATMAP\_CACHE\_DIR). Defaults to 'python'. From the command line,
+      ``catmap run model.mkm --backend c`` does the same. [string]
 
 -  *Parser:*
 
