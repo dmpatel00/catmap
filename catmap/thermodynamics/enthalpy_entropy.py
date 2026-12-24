@@ -150,6 +150,7 @@ class ThermoCorrections(ReactionModelWrapper):
                 'thermodynamic_variables':list,
                 }
 
+        self._forced_by_echem = False
         self._zpe_dict = {}
         self._enthalpy_dict = {}
         self._entropy_dict = {}
@@ -167,8 +168,9 @@ class ThermoCorrections(ReactionModelWrapper):
         for all following corrections.
         """
         l = self.thermodynamic_corrections
-        if 'electrochemical' in l:
+        if 'electrochemical' in l and not self.force_recalculation:
             self.force_recalculation = True
+            self._forced_by_echem = True # and not by the user
         state_dict = {}
         for v in self.thermodynamic_variables:
             state_dict[v] = getattr(self,v)
@@ -207,7 +209,7 @@ class ThermoCorrections(ReactionModelWrapper):
                 #to H2 which need to be considered in the reversible potential
                 continue
             #current dictionary that is outputted by the respective method:
-            thermo_dict = getattr(self,mode)()
+            thermo_dict = self._get_correction(mode)
             #add this to the full dictionary of energies:
             add_dict_in_place(correction_dict, thermo_dict)
         if self.pressure_mode:
@@ -227,6 +229,32 @@ class ThermoCorrections(ReactionModelWrapper):
             thermo_dict = getattr(self,mode)()
             add_dict_in_place(correction_dict, thermo_dict)
         return correction_dict
+
+    # corrections that depend on nothing but the temperature and the
+    # frequencies during a run
+    _temperature_only = ['ideal_gas','shomate_gas','fixed_entropy_gas',
+            'harmonic_adsorbate','shomate_adsorbate','hindered_adsorbate']
+
+    def _get_correction(self,mode):
+        """Result of the correction function called mode. Electrochemical
+        models recalculate the corrections for each point; the parts that only
+        depend on the temperature are then reused. As in
+        ScalerBase._last_energies, only while a map is calculated."""
+        cache = getattr(self._rxm,'_energy_cache',None)
+        if (cache is None or mode not in self._temperature_only or
+                (self.force_recalculation and not self._forced_by_echem)):
+            return getattr(self,mode)()
+        state = (self.temperature,self._frequency_dict)
+        dicts = [self._zpe_dict,self._enthalpy_dict,self._entropy_dict]
+        if mode in cache and cache[mode][0] == state:
+            _, thermo_dict, saved = cache[mode]
+            for d, values in zip(dicts,saved):
+                d.update(values)
+            return thermo_dict.copy()
+        thermo_dict = getattr(self,mode)()
+        saved = [{sp:d[sp] for sp in thermo_dict if sp in d} for d in dicts]
+        cache[mode] = (state,thermo_dict.copy(),saved)
+        return thermo_dict
 
     def pH_shift(self):
         """Free-energy shift per pH unit, kB*T*ln(10) in eV (0.0592 eV at
