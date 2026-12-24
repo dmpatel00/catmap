@@ -1,4 +1,5 @@
 from .solver_base import *
+from . import c_backend
 from .mean_field_solver import *
 from catmap import string2symbols
 try:
@@ -71,10 +72,15 @@ class SteadyStateSolver(MeanFieldSolver, SteadyStateNumbersSolver):
             self._kf = kf
             self._kr = kr
             return kf+kr
-        kfs, krs, dkfs, dkrs = self.rate_constants(rxn_parameters,coverages,
-            self._gas_energies,self._site_energies,
-            self.temperature,self.interaction_response_function,
-            self._mpfloat,self._matrix,self._math.exp,self._math.sqrt)
+        ks = c_backend.call(self,'rate_constants',rxn_parameters,coverages,
+            self._gas_energies,self._site_energies,[self.temperature])
+        if ks is not None:
+            kfs, krs = ks[:len(ks)//2], ks[len(ks)//2:]
+        else:
+            kfs, krs, dkfs, dkrs = self.rate_constants(rxn_parameters,coverages,
+                self._gas_energies,self._site_energies,
+                self.temperature,self.interaction_response_function,
+                self._mpfloat,self._matrix,self._math.exp,self._math.sqrt)
         self._kf = kfs
         self._kr = krs
         self._rate_constant_memoize[memo] = [kfs,krs]
@@ -472,7 +478,12 @@ class SteadyStateSolver(MeanFieldSolver, SteadyStateNumbersSolver):
         if memo in self._steady_state_memoize:
             return self._steady_state_memoize[memo]
         else:
-            c = self.interacting_mean_field_steady_state(
+            c = c_backend.call(self,'interacting_mean_field_steady_state',
+                    rxn_parameters,coverages,p,gas_energies,site_energies,[T])
+            if c is not None:
+                c = self._matrix(c)
+            else:
+                c = self.interacting_mean_field_steady_state(
                     rxn_parameters,coverages,p,
                     gas_energies, site_energies,
                     T,self.interaction_response_function,
@@ -489,7 +500,12 @@ class SteadyStateSolver(MeanFieldSolver, SteadyStateNumbersSolver):
         if memo in self._steady_state_memoize:
             return self._steady_state_memoize[memo]
         else:
-            c = self.ideal_mean_field_steady_state(
+            c = c_backend.call(self,'ideal_mean_field_steady_state',
+                    self._kf,self._kr,coverages,self._template_pressures())
+            if c is not None:
+                c = self._matrix(c)
+            else:
+                c = self.ideal_mean_field_steady_state(
                     self._kf,self._kr,coverages,self._template_pressures(),
                     self._mpfloat, self._matrix)
             self._steady_state_memoize[memo] = c
