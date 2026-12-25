@@ -6,7 +6,8 @@ overrides (the same ones the tutorial's mkm_job.py sets). `fast` holds
 the overrides used by the default (fast) tests, normally a smaller
 resolution over the same descriptor ranges; the `slow` tests run the
 tutorial settings unchanged. `fast=None` means the tutorial settings are
-quick enough to be the fast test, and there is no slow test.
+quick enough to be the fast test, and there is no slow test;
+`slow=False` keeps only the fast test and `fast=False` only the slow one.
 """
 import contextlib
 import io
@@ -18,6 +19,9 @@ import shutil
 from pathlib import Path
 
 TUTORIALS = Path(__file__).parent.parent / 'tutorials'
+# Models that are not tutorials (for example from published work) live here
+# and set root=EXTRA_MODELS in their MODELS entry.
+EXTRA_MODELS = Path(__file__).parent / 'regression_models'
 REFERENCE_DIR = Path(__file__).parent / 'regression_references'
 
 MODELS = {
@@ -68,7 +72,46 @@ MODELS = {
         files=['input.txt'],
         outputs=['production_rate', 'free_energy', 'selectivity'],
         fast=None),
+    # Alkaline HER from Patel et al., Electrochim. Acta 2025,
+    # https://github.com/CatTheoryDTU/Alkaline_HER_descriptors (results/<metal>).
+    # Surface-charge-density electrochemistry, first-order H interactions
+    # with smooth piecewise-linear response, and rate control. The metals
+    # share the mechanism and differ in energies and transfer coefficients.
+    # Pt on a coarse voltage x pH map (fast only, exercises the 2D mapper):
+    'alkaline_HER_Pt': dict(
+        root=EXTRA_MODELS, dir='alkaline_HER/Pt', mkm='alkaline_HER.mkm',
+        files=['energy_input.txt'],
+        outputs=['production_rate', 'free_energy', 'rate_control'],
+        fast=dict(resolution=[11, 3]), slow=False),
 }
+# Each metal at pH 13 over the paper's voltage range (slow: the paper's
+# 201 voltages; fast: 21).
+for _metal in ['Ag', 'Au', 'Cu', 'Ir', 'Ni', 'Pd', 'Pt', 'Rh']:
+    MODELS['alkaline_HER_pH13_' + _metal] = dict(
+        root=EXTRA_MODELS, dir='alkaline_HER/' + _metal, mkm='alkaline_HER.mkm',
+        files=['energy_input.txt'],
+        outputs=['production_rate', 'free_energy', 'rate_control'],
+        attrs=dict(descriptor_ranges=[[-2.0, 0.0], [13.0, 13.0]],
+                   resolution=[201, 1]),
+        fast=dict(resolution=[21, 1]))
+
+# C2 pathway of CO reduction on Cu(100) from Kastlunger et al., ACS Catal.
+# 2022, 12, 4344 (Fig. 4), https://gitlab.com/gkastlun/ph-in-cor
+# (figures/fig4_C2pathways/MKM, increase_0.0 energies). First-order
+# interactions among 14 adsorbates and transition states on two sites
+# (100 and the double layer), surface-charge-density electrochemistry. The
+# interactions are too strong to converge directly, so interaction_strength
+# is ramped from 0 to 1 as in the upstream run_mkm.sh (there the setup file
+# also scaled its parameters by it; the final step is the same).
+_RAMP = ('interaction_strength', [round(0.05*i, 2) for i in range(21)])
+for _pH in [3, 7, 13]:
+    MODELS['COR_C2_Cu100_pH{}'.format(_pH)] = dict(
+        root=EXTRA_MODELS, dir='COR_C2_Cu100', mkm='COR.mkm',
+        files=['formation_energies_for_catmap.txt'],
+        mkm_vars=dict(pH=_pH, interaction_strength=1.0), ramp=_RAMP,
+        outputs=['production_rate', 'free_energy'],
+        # pH 13 alone in the fast tests (about 20 s); all three in the slow.
+        fast=dict(resolution=[7, 1]) if _pH == 13 else False)
 
 # Variables compared and their absolute tolerances. Values below these
 # are at the level of the solver tolerance (or plotting thresholds of the
@@ -81,8 +124,14 @@ COMPARED = {
     'selectivity': 1e-12,
     'free_energy': 1e-9,
     'interaction_matrix': 1e-9,
+    'rate_control': 1e-6,
 }
 RTOL = 1e-6
+# Degrees of rate control are finite differences of the turnover
+# frequency. Where a product's rate is near the solver tolerance they are
+# noise (values of 1e11 have been seen), so at descriptor points where
+# every |production rate| is below this they are stored and compared as NaN.
+RATE_CONTROL_MIN_RATE = 1e-8
 
 
 def _flatten(value):
@@ -100,12 +149,27 @@ def _point_key(descriptors):
 
 def run_model(name, workdir, tier='fast'):
     """Run tutorial model `name` in `workdir` and return its results as
-    {variable: {'labels': ..., 'points': {descriptor_key: [floats]}}}."""
+    {variable: {'labels': ..., 'points': {descriptor_key: [floats]}}}.
+
+    Optional entries of the model spec:
+    - mkm_vars: {name: value} assignments put at the top of the copied
+      setup file (for setup files that read them from elsewhere).
+    - ramp: (attribute, [values]): run the model once per value, each run
+      starting from the coverage map of the previous one (how models with
+      strong interactions are converged, e.g. ramping interaction_strength
+      from 0 to 1). The results of the last run are returned.
+    """
     spec = MODELS[name]
-    src = TUTORIALS / spec['dir']
+    src = spec.get('root', TUTORIALS) / spec['dir']
     workdir = Path(workdir)
     for f in [spec['mkm']] + spec.get('files', []):
         shutil.copy(src / f, workdir)
+    if spec.get('mkm_vars'):
+        mkm = workdir / spec['mkm']
+        header = ''.join('{} = {!r}\n'.format(k, v)
+                         for k, v in spec['mkm_vars'].items())
+        mkm.write_text(header + mkm.read_text())
+    ramp_attr, ramp_values = spec.get('ramp', (None, [None]))
     cwd = os.getcwd()
     os.chdir(workdir)
     try:
@@ -113,17 +177,22 @@ def run_model(name, workdir, tier='fast'):
         with contextlib.redirect_stdout(io.StringIO()):
             if spec.get('make_input'):
                 runpy.run_path('make_input.py', run_name='__main__')
-            model = ReactionModel(setup_file=spec['mkm'])
-            model.output_variables += [v for v in spec['outputs']
-                                       if v not in model.output_variables]
-            for k, v in spec.get('attrs', {}).items():
-                setattr(model, k, v)
-            if tier == 'fast':
-                for k, v in (spec['fast'] or {}).items():
+            for step, value in enumerate(ramp_values):
+                model = ReactionModel(setup_file=spec['mkm'])
+                model.output_variables += [v for v in spec['outputs']
+                                           if v not in model.output_variables]
+                for k, v in spec.get('attrs', {}).items():
                     setattr(model, k, v)
-            model.data_file = str(workdir / 'out.pkl')
-            model.log_file = str(workdir / 'out.log')
-            model.run()
+                if tier == 'fast':
+                    for k, v in (spec['fast'] or {}).items():
+                        setattr(model, k, v)
+                if ramp_attr:
+                    setattr(model, ramp_attr, value)
+                model.data_file = str(workdir / 'out.pkl')
+                model.log_file = str(workdir / 'out.log')
+                if step:
+                    model.load_data_file()  # coverages of the previous step
+                model.run()
     finally:
         os.chdir(cwd)
     return collect(model)
@@ -140,9 +209,24 @@ def collect(model):
         labels = model.output_labels.get(var)
         points = {}
         for descriptors, value in mapp:
+            if var == 'rate_control':
+                # Rows have one entry per rxn parameter, but only the
+                # adsorbate/transition-state energies (labels[1]) are
+                # differentiated; the interaction-parameter entries are 0.
+                value = [list(row)[:len(labels[1])] for row in value]
             points[_point_key(descriptors)] = _flatten(value)
         results[var] = {'labels': _jsonable(labels), 'points': points}
+    if 'rate_control' in results:
+        _mask_rate_control(model, results['rate_control'])
     return results
+
+
+def _mask_rate_control(model, res):
+    rates = {_point_key(d): _flatten(v) for d, v in model.production_rate_map}
+    for key, values in res['points'].items():
+        rate = max(abs(r) for r in rates.get(key, [0.0]))
+        if not rate >= RATE_CONTROL_MIN_RATE:
+            res['points'][key] = [float('nan')]*len(values)
 
 
 def _jsonable(x):
@@ -154,7 +238,12 @@ def _jsonable(x):
 
 
 def tiers(name):
-    return ['fast'] if MODELS[name]['fast'] is None else ['fast', 'slow']
+    spec = MODELS[name]
+    if spec['fast'] is False:
+        return ['slow']
+    if spec['fast'] is None or spec.get('slow') is False:
+        return ['fast']
+    return ['fast', 'slow']
 
 
 def reference_path(name, tier):

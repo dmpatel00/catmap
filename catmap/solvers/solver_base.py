@@ -381,8 +381,41 @@ class NewtonRootNumbers:
 
         # Decide on the number of empty sites
         self.esites = kwargs['esites']
-        # The total coverage will be the number of empty sites * 1
-        self.total_coverage = self.esites * self._mpfloat('1.0')
+        # The total coverage is the sum of the site totals
+        self.total_coverage = kwargs.get(
+            'total_coverage', self.esites * self._mpfloat('1.0'))
+
+        # Species indices (into x) of each site, the free site last, and
+        # the numbers type; used for the gauge-fixed Newton step.
+        self.site_groups = kwargs.get('site_groups', None)
+        self.numbers_type = kwargs.get('numbers_type', None)
+
+    def gauge_fixed_step(self, Jx, fxn, x):
+        """Newton step s solving Jx s = fxn, without the SVD.
+
+        theta does not change when the numbers of one site are scaled
+        (squared numbers) or shifted (exponential numbers), so Jx has one
+        null direction v per site: v = x on the site (squared) or 1 on
+        the site (exponential). The rows of each site sum to zero (the
+        site total is conserved), so one row per site is redundant.
+        Replacing the free-site row of each site by v^T s = 0 gives a
+        square, regular system whose solution is the minimum-norm step,
+        the same as the Moore-Penrose pseudo-inverse step.
+        Raises ZeroDivisionError if the system is singular.
+        """
+        A = Jx.copy()
+        b = fxn.copy()
+        for group in self.site_groups:
+            r = group[-1]
+            for j in range(A.cols):
+                A[r, j] = self._mpfloat(0)
+            for j in group:
+                if self.numbers_type == 'exponential':
+                    A[r, j] = self._mpfloat(1)
+                else:
+                    A[r, j] = x[j]
+            b[r] = self._mpfloat(0)
+        return self._math.lu_solve(A, b)
 
 
     def J_numerical(self, theta):
@@ -484,7 +517,7 @@ class NewtonRootNumbers:
 
         if self.DEBUG:
             # Check to make sure that the sum of coverages is not greater than 1
-            assert mp.fabs(mp.fsum(theta) - self.total_coverage) < self.precision, "The sum of coverages is greater than 1.0"
+            assert mp.fabs(mp.fsum(theta) - self.total_coverage) < self.precision, "The sum of coverages does not match the site totals"
 
         # Cancel if we have reached the right answer
         cancel = False
@@ -576,17 +609,20 @@ class NewtonRootNumbers:
                 s = self._matrix(s)
 
             else:
-                # Since we are not fixing x_star, we are
-                # solving an unconstrained problem, with more
-                # variables than equations, so we need to use
-                # a least-squares method, which starts with
-                # taking the Moore-Penrose inverse of Jx
-                # The conditioning number rcond is 10^5 times
-                # the machine precision
-                prec = -1*int(mp.log10(self.precision)/2)
-                rcond = self._mpfloat(f'1e{prec}') * self.precision
-                Jx_plus = self.moore_penrose_inverse(M=Jx, rcond=self.rcond)
-                s = Jx_plus * fxn
+                # Since we are not fixing x_star, Jx is singular
+                # (theta does not depend on the scale of x on each
+                # site). Take the minimum-norm step: from a square
+                # gauge-fixed system if possible (fast), otherwise
+                # from the Moore-Penrose pseudo-inverse of Jx (SVD).
+                s = None
+                if self.site_groups is not None:
+                    try:
+                        s = self.gauge_fixed_step(Jx, fxn, x0)
+                    except ZeroDivisionError:
+                        s = None
+                if s is None:
+                    Jx_plus = self.moore_penrose_inverse(M=Jx, rcond=self.rcond)
+                    s = Jx_plus * fxn
 
             # damping step size
             l = self._mpfloat('1.0')

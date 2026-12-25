@@ -152,7 +152,7 @@ class MeanFieldSolver(SolverBase):
             resid = resid.replace(')','')
             resid.strip()
             self.log('jacobian_fail',resid=resid)
-            dRdG = np.zeros((len(self.gas_names),len(self.adsorbate_names+self.transition_state_names)),dtype=np.float)
+            dRdG = np.zeros((len(self.gas_names),len(self.adsorbate_names+self.transition_state_names)))
 
         t0 = self.get_turnover_frequency(rxn_parameters)
         dRdG = -kT*dRdG
@@ -199,10 +199,10 @@ class MeanFieldSolver(SolverBase):
             resid = resid.replace(')','')
             resid.strip()
             self.log('jacobian_fail',resid=resid)
-            dRdG = np.zeros((len(self.gas_names),len(self.adsorbate_names+self.transition_state_names)))
+            dSdG = np.zeros((len(self.gas_names),len(self.adsorbate_names+self.transition_state_names)))
 
         s0 = self.get_selectivity(rxn_parameters)
-        dSdG *= -kT
+        dSdG = -kT*dSdG
         dSdG = dSdG.tolist()
         DSC = []
         for si, Ji in zip(s0,dSdG):

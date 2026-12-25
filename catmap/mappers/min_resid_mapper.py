@@ -87,7 +87,7 @@ class MinResidMapper(MapperBase):
             resid_cvg.append([resid,cvgs])
         resid_cvg.sort()
         if self.max_initial_guesses:
-            max_len = max(self.max_initial_guesses,len(resid_cvg))
+            max_len = min(self.max_initial_guesses,len(resid_cvg))
         else:
             max_len = len(resid_cvg)
         resids,cvgs = zip(*resid_cvg)
@@ -418,16 +418,25 @@ class MinResidMapper(MapperBase):
                             for d1V in d1Vals].index(np.round(point[0],n))
                     j = [np.round(d2V,n)
                             for d2V in d2Vals].index(np.round(point[1],n))
+                    if isMapped[i,j] > maxNum:
+                        # Another point of the old map already gave a
+                        # solution at this grid point.
+                        continue
+                    # The old point only matches the grid point after
+                    # rounding (it may come from a run with another
+                    # resolution), so its coverages are used only as the
+                    # initial guess: solve and store at the grid point.
+                    grid_pt = [d1Vals[i], d2Vals[j]]
                     try:
                         if not self.use_numbers_solver:
                             self._coverage = guess_coverage
-                            self.get_point_output(point,guess_coverage)
+                            self.get_point_output(grid_pt,guess_coverage)
                             point_coverages = self._coverage
-                            self._coverage_map.append([point,point_coverages])
+                            self._coverage_map.append([grid_pt,point_coverages])
                         elif self.use_numbers_solver:
-                            self.get_point_output(point,guess_coverage)
-                            self._numbers_map.append([point, self._numbers])
-                            self._coverage_map.append([point, self._coverage])
+                            self.get_point_output(grid_pt,guess_coverage)
+                            self._numbers_map.append([grid_pt, self._numbers])
+                            self._coverage_map.append([grid_pt, self._coverage])
                         else:
                             raise ValueError('Unknown solver type')
                         isMapped[i,j] = int('1'+str(np.binary_repr(maxNum)), 2)
