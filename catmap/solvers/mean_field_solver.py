@@ -1,4 +1,5 @@
 from .solver_base import *
+from . import c_backend
 from catmap.data import templates
 from copy import copy
 import mpmath as mp
@@ -29,6 +30,10 @@ class MeanFieldSolver(SolverBase):
             based on reaction constants & coverage
             .. todo:: coverages, rate_constants
         """
+        rates = c_backend.call(self,'elementary_rates',
+                rate_constants,coverages,self.gas_pressures)
+        if rates is not None:
+            return rates
         rates = self.elementary_rates(
                 rate_constants,
                 coverages,

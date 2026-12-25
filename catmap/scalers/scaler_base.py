@@ -134,7 +134,56 @@ class ScalerBase(ReactionModelWrapper):
                 **kwargs)
         return thermo_dict
 
+    def _energy_state(self,descriptors):
+        """Everything that can change the energies during a run: the
+        descriptors and the thermodynamic variables."""
+        model = self._rxm.__dict__ # much faster than getattr(self,...)
+        names = (list(model['thermodynamic_variables'])
+                + list(model['descriptor_names'])
+                + ['pressure','pressure_mode'])
+        values = [model.get(name) for name in names]
+        return (tuple(descriptors),
+                [tuple(v) if isinstance(v,(list,np.ndarray)) else v
+                    for v in values])
+
+    def _last_energies(self,descriptors):
+        """The results of the last get_free_energies call if it was for the
+        same descriptors and state, else None.
+
+        A point is evaluated many times in a row while it is being solved.
+        Only the last result is kept, so that everything else the calculation
+        sets on the model (e.g. the voltage) still belongs to it. This is only
+        done while a map is calculated (_energy_cache is None otherwise),
+        because the model can be changed in any way between runs."""
+        cache = getattr(self._rxm,'_energy_cache',None)
+        if not cache or 'free_energies' not in cache:
+            return None
+        if cache['state'][0] != tuple(descriptors):
+            return None
+        if cache['state'] != self._energy_state(descriptors):
+            return None
+        return cache
+
+    def _keep_energies(self,descriptors,state,free_energy_dict):
+        cache = getattr(self._rxm,'_energy_cache',None)
+        if cache is None:
+            return
+        for key in ['state','free_energies','rxn_parameters']:
+            cache.pop(key,None)
+        # if the calculation changed the state, repeating it may give
+        # something else
+        if (self._energy_state(descriptors) == state and
+                (not self.force_recalculation or
+                    getattr(self._rxm,'_forced_by_echem',False))):
+            cache['state'] = state
+            cache['free_energies'] = free_energy_dict.copy()
+
     def get_free_energies(self,descriptors,**kwargs):
+        cache = None if kwargs else self._last_energies(descriptors)
+        if cache:
+            return cache['free_energies'].copy()
+        caching = getattr(self._rxm,'_energy_cache',None) is not None
+        state = self._energy_state(descriptors) if caching else None
         electronic_energy_dict = self.get_electronic_energies(descriptors)
         self._electronic_energy_dict = electronic_energy_dict
         thermodynamic_energy_dict = self.get_thermodynamic_energies(
@@ -151,7 +200,21 @@ class ScalerBase(ReactionModelWrapper):
                 free_energy_dict[key] =  E_DFT + G
         self._gas_energies = [free_energy_dict[g] for g in self.gas_names] 
         self._site_energies = [free_energy_dict.get(s,0) for s in self.site_names] 
+        if caching:
+            self._keep_energies(descriptors,None if kwargs else state,
+                    free_energy_dict)
         return free_energy_dict
+
+    def _cached_rxn_parameters(self,descriptors,calculate):
+        """calculate(descriptors), or its last result, see _last_energies."""
+        cache = self._last_energies(descriptors)
+        if cache and 'rxn_parameters' in cache:
+            return list(cache['rxn_parameters'])
+        params = calculate(descriptors)
+        cache = getattr(self._rxm,'_energy_cache',None)
+        if cache and 'free_energies' in cache: # those of this calculation
+            cache['rxn_parameters'] = list(params)
+        return params
     
     def get_enthalpies(self,descriptors,**kwargs):
         self.get_free_energies(descriptors,**kwargs)

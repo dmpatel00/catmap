@@ -137,6 +137,7 @@ def _tape_value(fn, x):
             a[0]*a[1] if op == 'mul' else
             (a[0]/a[1] if a[1] else mp.nan) if op == 'div' else
             -a[0] if op == 'neg' else
+            +a[0] if op == 'mpf' else
             values[args[0]]*args[1] if op == 'mulsi' else
             values[args[0]]**args[1] if op == 'powsi' and values[args[0]] else
             mp.nan if op == 'powsi' else
@@ -220,7 +221,7 @@ def test_nan_and_infinity_are_left_to_python(numerator, c_library):
     # registers: 0, 1 coverages; 2 constant; 3 zero; 4 constant/zero
     rates = [ops['sub'], 3, 0, 0, 0, 0, ops['div'], 4, 2, 3, 0, 0]
     model = c_library.cm_new(
-        100, 5, 2, 1, c_backend._encode([numerator]), 0, 2, 1, ints([4, 4]),
+        100, ints([100]*5), 5, 2, 1, c_backend._encode([numerator]), 0, 2, 1, ints([4, 4]),
         ints([-1]*4), ints([0, 0]), c_backend._encode([1]), 0, 10,
         ints(rates), 2, ints([]), 0)
     status, n_iter = ctypes.c_int(), ctypes.c_int()
@@ -229,3 +230,93 @@ def test_nan_and_infinity_are_left_to_python(numerator, c_library):
                        ctypes.byref(status), ctypes.byref(n_iter))
     c_library.cm_free(model)
     assert status.value == c_backend.NOT_A_NUMBER
+
+
+FUNCTIONS = ['rate_constants', 'elementary_rates',
+             'ideal_mean_field_steady_state',
+             'interacting_mean_field_steady_state']
+
+
+@pytest.mark.parametrize('name, attrs', [
+    ('CO_oxidation', {}),
+    ('CO_oxidation_interactions', dict(resolution=2)),
+    ('EtOH_second_order', dict(resolution=1)),
+    ('alkaline_HER_Pt', dict(resolution=2)),  # with rate control
+    ('ORR_thermo', {}),
+])
+def test_functions_outside_the_solver(name, attrs, tmp_path, monkeypatch,
+                                      c_library):
+    """Each call of a generated function gives the same digits in C."""
+    counts = collections.Counter()
+
+    def make(backend):
+        original = backend.call
+
+        def both(solver, function, *inputs):
+            result = original(solver, function, *inputs)
+            if result is None:
+                counts['left to Python'] += 1
+                return None
+            args = list(inputs)
+            if function in ('rate_constants',
+                            'interacting_mean_field_steady_state'):
+                args[-1] = args[-1][0]
+                args += [solver.interaction_response_function, mp.mpf,
+                         mp.matrix, mp.exp, mp.sqrt]
+            else:
+                args += [mp.mpf, mp.matrix]
+            expected = getattr(solver, function)(*args)
+            if function == 'rate_constants':
+                expected = expected[0] + expected[1]
+            assert _raw(result) == _raw(expected)
+            counts[function] += 1
+            return result
+        monkeypatch.setattr(backend, 'call', both)
+
+    for module in _solver_modules():
+        make(module.c_backend)
+    with warnings.catch_warnings():
+        warnings.filterwarnings('error', message='.*C backend')
+        tm.run_model(name, tmp_path, 'fast',
+                     attrs=dict(attrs, solver_backend='c'))
+    assert counts['rate_constants'] and counts['elementary_rates']
+    assert counts[FUNCTIONS[2]] or counts[FUNCTIONS[3]]
+    assert counts['left to Python'] < .1*sum(counts.values())
+
+
+def _c_function(source, *inputs):
+    class Solver:
+        _function_strings = {'f': source}
+    signatures = [[c_backend._signature(v) for v in inputs]]
+    return c_backend.CFunction(Solver, 'f', signatures,
+                               c_backend.library())(list(inputs))
+
+
+@pytest.mark.parametrize('body', [
+    'x[0] + x[1] + x[2]',            # floats first, then an mpf
+    'x[2] + x[0] + x[1]',            # always an mpf
+    'mpf(0) + x[0] + x[1]',          # an mpf from the start
+    '(x[0] + x[1])*3 + x[2]',
+    'max([x[0], x[2]]) - x[1]',      # the float is the larger one
+    'max([x[1], x[2]]) - x[0]',      # the mpf is the larger one
+    '-max([x[1], x[2]])/x[0]',
+])
+def test_floats_are_rounded_like_floats(body, c_library):
+    source = 'def f(x, mpf, matrix):\n    return [{}]'.format(body)
+    x = [1.1, 0.123456789, mp.mpf(1)/3]
+    locs = {}
+    exec(source, {}, locs)
+    assert _raw(_c_function(source, *x)) == _raw(locs['f'](x, mp.mpf, None))
+
+
+def test_what_floats_cannot_do_in_c_is_refused(c_library):
+    for body in ('sum(x)', 'x[0]**2'):
+        with pytest.raises(NotImplementedError):
+            _c_function('def f(x, mpf, matrix): return [{}]'.format(body),
+                        1.1, 0.2, 0.3)
+
+
+def test_exponent_out_of_range_is_left_to_python(c_library):
+    source = 'def f(x, mpf, matrix): return [x[0]*x[0]]'
+    assert _c_function(source, mp.ldexp(1, -2**62 + 10)) is None
+    assert _c_function(source, mp.ldexp(1, 2**62 - 10)) is None

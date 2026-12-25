@@ -8,6 +8,13 @@ recorded list is then replayed by a small C library, numbers_solver.c, which
 also does the Newton iterations. It uses MPFR, which rounds like mpmath, so
 the results are the same to the last digit.
 
+The same is done for the functions that are called outside the Newton
+iterations (rate constants, elementary rates and the steady-state function),
+see call().
+
+Some inputs of those are Python floats, and what Python computes from floats
+alone is rounded to 53 bits. The recording keeps track of that ("kind").
+
 The library is the same for all models. It is compiled on first use with the
 C compiler (``CC``, default ``cc``) and kept in ``$CATMAP_CACHE_DIR``
 (default ``~/.cache/catmap``). ``CFLAGS`` and ``LDFLAGS`` are passed on, in
@@ -36,7 +43,9 @@ SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 # instruction codes, in the order of the enum in numbers_solver.c
 OPS = {op: i for i, op in enumerate(
     ['add', 'sub', 'mul', 'div', 'neg', 'exp', 'sqrt', 'mulsi', 'powsi',
-     'le', 'lt', 'eq'])}
+     'le', 'lt', 'eq', 'mpf'])}
+
+FLOAT_BITS = 53
 
 # return codes of cm_solve
 CONVERGED, GUESS_CONVERGED, CANCELLED, MAXITER, SINGULAR, NOT_A_NUMBER = range(6)
@@ -46,10 +55,15 @@ CONVERGED, GUESS_CONVERGED, CANCELLED, MAXITER, SINGULAR, NOT_A_NUMBER = range(6
 
 class Tape:
     """The recorded operations. A node is a tuple (operation, *arguments)
-    where the arguments are numbers of earlier nodes."""
+    where the arguments are numbers of earlier nodes.
+
+    kinds has the type each node has in Python: 'm' for mpf, 'f' for a
+    float, 'x' if that is only known when the operations are replayed (a
+    choice between an mpf and a float)."""
 
     def __init__(self):
         self.nodes = []
+        self.kinds = []
         self._index = {}
         self.decisions = None
 
@@ -57,16 +71,58 @@ class Tape:
         if key not in self._index:
             self._index[key] = len(self.nodes)
             self.nodes.append(key)
+            self.kinds.append(self._kind(key))
         return Sym(self, self._index[key])
+
+    def _kind(self, key):
+        op = key[0]
+        if op == 'const':
+            return key[2]
+        if op == 'input':
+            return key[3] if len(key) > 3 else 'm'
+        if op in ('exp', 'sqrt', 'mpf', 'unsupported'):
+            return 'm'
+        if op == 'select':
+            a, b = self.kinds[key[4]], self.kinds[key[5]]
+            return a if a == b else 'x'
+        kinds = [self.kinds[i] for i in _arguments(key)]
+        return 'm' if 'm' in kinds else kinds[0]
+
+    def kind(self, value):
+        if isinstance(value, Sym):
+            return self.kinds[value.i]
+        return 'm' if isinstance(value, mp.mpf) else 'f'
 
     def ref(self, value):
         """Node number of a symbolic or a plain number."""
         if isinstance(value, Sym):
             return value.i
-        return self.node('const', mp.mpf(value)._mpf_).i
+        return self.node('const', mp.mpf(value)._mpf_, self.kind(value)).i
 
     def commutative(self, op, a, b):
         return self.node(op, *sorted((self.ref(a), self.ref(b))))
+
+    def same_value(self, x, other):
+        """x, as an mpf if other is one (for x + 0 and x*1)."""
+        if self.kind(other) == 'm' and self.kind(x) != 'm':
+            return self.node('mpf', self.ref(x))
+        return x
+
+    def apply(self, fn, a, b):
+        """fn(a, b), where the rounding depends on the kinds. If the kind of
+        one is not known yet, choose between the results instead."""
+        kinds = self.kind(a), self.kind(b)
+        if 'm' in kinds or 'x' not in kinds:
+            return fn(a, b)
+        first = kinds[0] == 'x'
+        _, op, ca, cb, yes, no = self.nodes[a.i if first else b.i]
+        cond = Condition(self, op, Sym(self, ca), Sym(self, cb))
+        yes, no = Sym(self, yes), Sym(self, no)
+        if first:
+            return self.select(cond, self.apply(fn, yes, b),
+                               self.apply(fn, no, b))
+        return self.select(cond, self.apply(fn, a, yes),
+                           self.apply(fn, a, no))
 
     def select(self, cond, a, b):
         """a if cond else b, decided when the operations are replayed."""
@@ -102,6 +158,14 @@ class Tape:
         for v in values[1:]:
             top = self.select(Condition(self, 'lt', top, v), v, top)
         return top
+
+    def sum(self, values, start=0):
+        values = list(values)
+        if (len(values) > 2 and any(isinstance(v, Sym) for v in values)
+                and 'm' not in [self.kind(v) for v in values[:3]]):
+            # Python 3.12 and later correct the rounding errors of such sums
+            return self.node('unsupported', 'sum of floats')
+        return sum(values, start)
 
     def row_of_max(self, values, rows, top):
         """catmap.functions.row_of_max. A row is None when its value is the
@@ -146,50 +210,32 @@ class Sym:
         self.tape, self.i = tape, i
 
     def __neg__(self):
-        return self.tape.node('neg', self.i)
+        return self.tape.apply(lambda a, _: a.tape.node('neg', a.i), self, 0)
 
     def __add__(self, other):
-        if _is(other, 0):
-            return self
-        return self.tape.commutative('add', self, other)
+        return self.tape.apply(_add, self, other)
     __radd__ = __add__
 
     def __sub__(self, other):
-        if _is(other, 0):
-            return self
-        return self.tape.node('sub', self.i, self.tape.ref(other))
+        return self.tape.apply(_sub, self, other)
 
     def __rsub__(self, other):
-        if _is(other, 0):
-            return -self
-        return self.tape.node('sub', self.tape.ref(other), self.i)
+        return self.tape.apply(_sub, other, self)
 
     def __mul__(self, other):
-        if _is(other, 0):
-            return 0
-        if _is(other, 1):
-            return self
-        if _is(other, -1):
-            return -self
-        if isinstance(other, int) and abs(other) < 2**31:
-            return self.tape.node('mulsi', self.i, other)
-        return self.tape.commutative('mul', self, other)
+        return self.tape.apply(_mul, self, other)
     __rmul__ = __mul__
 
     def __truediv__(self, other):
-        return self.tape.node('div', self.i, self.tape.ref(other))
+        return self.tape.apply(_div, self, other)
 
     def __rtruediv__(self, other):
-        if _is(other, 0):
-            return 0
-        return self.tape.node('div', self.tape.ref(other), self.i)
+        return self.tape.apply(_div, other, self)
 
     def __pow__(self, n):
         if not isinstance(n, int) or abs(n) >= 2**31:
             raise NotImplementedError('power {!r}'.format(n))
-        if n == 2:
-            return self*self
-        return self.tape.node('powsi', self.i, n)
+        return self.tape.apply(lambda a, _: _pow(a, n), self, 0)
 
     def __le__(self, other): return Condition(self.tape, 'le', self, other)
     def __lt__(self, other): return Condition(self.tape, 'lt', self, other)
@@ -198,9 +244,84 @@ class Sym:
     def __eq__(self, other): return Condition(self.tape, 'eq', self, other)
 
 
+# At least one of a and b is a Sym; its kind and that of the other number are
+# known, except that one may be 'x' if the other is an mpf.
+
+def _add(a, b):
+    if not isinstance(a, Sym):
+        a, b = b, a
+    if _is(b, 0):
+        return a.tape.same_value(a, b)
+    return a.tape.commutative('add', a, b)
+
+
+def _sub(a, b):
+    tape = a.tape if isinstance(a, Sym) else b.tape
+    if _is(b, 0):
+        return tape.same_value(a, b)
+    if _is(a, 0):
+        return -tape.same_value(b, a)
+    return tape.node('sub', tape.ref(a), tape.ref(b))
+
+
+def _mul(a, b):
+    if not isinstance(a, Sym):
+        a, b = b, a
+    tape = a.tape
+    if _is(b, 0):
+        return mp.mpf(0) if 'm' in (tape.kind(a), tape.kind(b)) else 0
+    if _is(b, 1):
+        return tape.same_value(a, b)
+    if _is(b, -1):
+        return -tape.same_value(a, b)
+    if isinstance(b, int) and abs(b) < 2**31:
+        return tape.node('mulsi', a.i, b)
+    return tape.commutative('mul', a, b)
+
+
+def _pow(a, n):
+    tape = a.tape
+    if tape.kind(a) == 'f':
+        node = tape.nodes[a.i]
+        if node[0] == 'const':
+            return float(mp.mp.make_mpf(node[1]))**n
+        # the C library's pow() is not always rounded correctly
+        return tape.node('unsupported', 'power of a float')
+    if n == 2:
+        return a*a
+    return tape.node('powsi', a.i, n)
+
+
+def _div(a, b):
+    tape = a.tape if isinstance(a, Sym) else b.tape
+    if _is(a, 0):
+        return mp.mpf(0) if 'm' in (tape.kind(a), tape.kind(b)) else 0
+    return tape.node('div', tape.ref(a), tape.ref(b))
+
+
 class _Matrix(list):
     """What the generated functions need of self._matrix."""
     rows = property(len)
+
+
+def _symbolic(tape, source):
+    """The function defined by source, for symbolic numbers."""
+    env = {'max': tape.max, 'sum': tape.sum, 'row_of_max': tape.row_of_max}
+    locs = {}
+    exec(source, env, locs)
+    return next(iter(locs.values()))
+
+
+def _energy_args(tape, solver):
+    """The last arguments of the functions that compute rate constants."""
+    response = solver.interaction_response_function
+
+    def F(*args, **kwargs):
+        return tape.explore(response, *args, **kwargs)
+
+    return (F, mp.mpf, _Matrix,
+            lambda x: tape.node('exp', tape.ref(x)),
+            lambda x: tape.node('sqrt', tape.ref(x)))
 
 
 def _function_sources(solver, kind):
@@ -222,12 +343,8 @@ def record(solver, kind, n_params):
     def inputs(name, count):
         return [tape.node('input', name, i) for i in range(count)]
 
-    functions = []
-    for source in _function_sources(solver, kind):
-        env = {'max': tape.max, 'row_of_max': tape.row_of_max}
-        locs = {}
-        exec(source, env, locs)
-        functions.append(next(iter(locs.values())))
+    functions = [_symbolic(tape, source)
+                 for source in _function_sources(solver, kind)]
 
     # same order as _input_values()
     if kind == 'ideal':
@@ -243,27 +360,20 @@ def record(solver, kind, n_params):
         site_energies = inputs('site_energies', len(solver._site_energies))
         T = inputs('T', 1)[0]
         theta = inputs('theta', n)
-        response = solver.interaction_response_function
-
-        def F(*a, **kw):
-            return tape.explore(response, *a, **kw)
-
-        args = (params, theta, p, gas_energies, site_energies, T, F,
-                mp.mpf, _Matrix,
-                lambda x: tape.node('exp', tape.ref(x)),
-                lambda x: tape.node('sqrt', tape.ref(x)))
+        args = (params, theta, p, gas_energies, site_energies, T,
+                *_energy_args(tape, solver))
     n_inputs = len(tape.nodes)
     dtheta_dt = [tape.ref(v) for v in functions[0](*args)]
     jacobian = [-1 if _is(v, 0) else tape.ref(v)
                 for row in functions[1](*args) for v in row]
     if len(dtheta_dt) != n or len(jacobian) != n*n:
         raise NotImplementedError('unexpected size of the rate functions')
-    return tape.nodes, n_inputs, dtheta_dt, jacobian, n
+    return tape, n_inputs, dtheta_dt, jacobian, n
 
 
 def _arguments(node):
     """The nodes a node is computed from."""
-    if node[0] in ('const', 'input'):
+    if node[0] in ('const', 'input', 'unsupported'):
         return ()
     if node[0] == 'select':
         return node[2:]
@@ -272,31 +382,41 @@ def _arguments(node):
     return node[1:]
 
 
-def assemble(nodes, n_inputs, dtheta_dt, jacobian):
+def _needed_for(nodes, roots):
+    """All nodes that the nodes in roots are computed from, and these."""
+    seen, todo = set(), [r for r in roots if r >= 0]
+    while todo:
+        r = todo.pop()
+        if r not in seen:
+            seen.add(r)
+            todo.extend(_arguments(nodes[r]))
+    return seen
+
+
+def assemble(tape, inputs, dtheta_dt, jacobian=()):
     """Turn recorded nodes into instructions, leaving out unused ones.
+    inputs are the input nodes whose values will be supplied.
     Registers are numbered inputs first, then constants, then results.
 
     Returns (constants, instructions of dtheta/dt, further instructions of
-    the Jacobian, registers of dtheta/dt, registers of the Jacobian, number
-    of registers)."""
-    def needed_for(roots):
-        seen, todo = set(), [r for r in roots if r >= 0]
-        while todo:
-            r = todo.pop()
-            if r not in seen:
-                seen.add(r)
-                todo.extend(_arguments(nodes[r]))
-        return seen
+    the Jacobian, registers of dtheta/dt, registers of the Jacobian, bits of
+    each register)."""
+    nodes = tape.nodes
 
-    first = needed_for(dtheta_dt)
-    used = sorted(first | needed_for(jacobian))
+    first = _needed_for(nodes, dtheta_dt)
+    used = sorted(first | _needed_for(nodes, jacobian))
+    for i in used:
+        if nodes[i][0] == 'unsupported':
+            raise NotImplementedError(nodes[i][1])
     constants = [i for i in used if nodes[i][0] == 'const']
     results = [i for i in used if nodes[i][0] not in ('const', 'input')]
     parts = [[i for i in results if i in first],
              [i for i in results if i not in first]]
-    register = {i: i for i in range(n_inputs)}
+    register = {node: i for i, node in enumerate(inputs)}
     for i in constants + parts[0] + parts[1]:
         register[i] = len(register)
+
+    computed = set(results)
 
     def instruction(i):
         node = nodes[i]
@@ -313,7 +433,8 @@ def assemble(nodes, n_inputs, dtheta_dt, jacobian):
             [instruction(i) for i in parts[1]],
             [register[i] for i in dtheta_dt],
             [-1 if i < 0 else register[i] for i in jacobian],
-            len(register))
+            [FLOAT_BITS if tape.kinds[i] == 'f' and i in computed
+             else mp.mp.prec for i in register])
 
 
 # --- The C library ------------------------------------------------------------
@@ -371,14 +492,19 @@ def build_library():
     p, i, s = ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p
     pi = ctypes.POINTER(i)
     lib.cm_new.restype = p
-    lib.cm_new.argtypes = [i, i, i, i, s, i, i, i, pi, pi, pi, s, i, i,
+    lib.cm_new.argtypes = [i, pi, i, i, i, s, i, i, i, pi, pi, pi, s, i, i,
                            pi, i, pi, i]
     lib.cm_solve.restype = s
     lib.cm_solve.argtypes = [p, s, s, s, i, pi, pi]
     lib.cm_fj.restype = p
     lib.cm_fj.argtypes = [p, s, s]
-    lib.cm_free.restype = lib.cm_free_text.restype = None
-    lib.cm_free.argtypes = lib.cm_free_text.argtypes = [p]
+    lib.cm_function_new.restype = p
+    lib.cm_function_new.argtypes = [i, pi, i, i, i, s, i, pi, pi, i]
+    lib.cm_function_call.restype = s
+    lib.cm_function_call.argtypes = [p, s]
+    for free in (lib.cm_free, lib.cm_free_text, lib.cm_function_free):
+        free.restype = None
+        free.argtypes = [p]
     return lib
 
 
@@ -430,15 +556,15 @@ class CModel:
     """The recorded functions of one model, loaded in the C library."""
 
     def __init__(self, solver, kind, n_params, lib):
-        nodes, n_inputs, dtheta_dt, jacobian, n = record(solver, kind, n_params)
-        constants, f_ops, j_ops, f_reg, j_reg, n_reg = assemble(
-            nodes, n_inputs, dtheta_dt, jacobian)
+        tape, n_inputs, dtheta_dt, jacobian, n = record(solver, kind, n_params)
+        constants, f_ops, j_ops, f_reg, j_reg, bits = assemble(
+            tape, range(n_inputs), dtheta_dt, jacobian)
         sites, site_index, totals = _sites(solver)
         flat = [_ints([v for ins in ops for v in ins]) for ops in (f_ops, j_ops)]
         self.n = n
         self.lib = lib
         self.pointer = lib.cm_new(
-            mp.mp.prec, n_reg, n_inputs, len(constants),
+            mp.mp.prec, _ints(bits), len(bits), n_inputs, len(constants),
             _encode([mp.mp.make_mpf(c) for c in constants]), n_inputs - n,
             n, len(sites), _ints(f_reg), _ints(j_reg), _ints(site_index),
             _encode(totals), int(solver.numbers_type == 'exponential'),
@@ -516,12 +642,16 @@ def get_model(solver, kind, n_params):
     return models[key]
 
 
+def _usable(solver):
+    return (not solver.DEBUG and solver.numerical_representation == 'mpmath'
+            and mp.mp.prec >= FLOAT_BITS)
+
+
 def solve_numbers(solver, rxn_parameters, steady_state_fn, c0):
     """get_steady_state_numbers() in C: same results, attributes, log entries
     and errors. Returns None if the Python solver has to be used."""
     kind = _kind(steady_state_fn)
-    if (kind is None or solver.DEBUG or solver.fix_x_star
-            or solver.numerical_representation != 'mpmath'):
+    if kind is None or solver.fix_x_star or not _usable(solver):
         return None
     solver._rxn_parameters = rxn_parameters
     solver.steady_state_function = steady_state_fn
@@ -550,3 +680,96 @@ def solve_numbers(solver, rxn_parameters, steady_state_fn, c0):
         raise ValueError('Out of iterations (resid=' + str(float(resid)) + ')')
     solver.log('rootfinding_cancel', n_iter=n_iter, resid=float(resid))
     raise ValueError('Solver cancellation. (resid=' + str(float(resid)) + ')')
+
+
+# --- Single functions -----------------------------------------------------------
+
+def _signature(value):
+    """What a recording depends on: the kind of a number, and the value of an
+    integer, which is treated as part of the function."""
+    if isinstance(value, mp.mpf):
+        return 'm'
+    if isinstance(value, float):  # also numpy.float64
+        return 'f'
+    if type(value) is int:
+        return value
+    raise NotImplementedError('input of type ' + type(value).__name__)
+
+
+class CFunction:
+    """One of the generated functions, loaded in the C library.
+
+    inputs: lists of numbers; only their signatures matter."""
+
+    def __init__(self, solver, name, signatures, lib):
+        tape = Tape()
+        args = [[v if isinstance(v, int) else tape.node('input', g, i, v)
+                 for i, v in enumerate(group)]
+                for g, group in enumerate(signatures)]
+        positions = [(g, i) for g, group in enumerate(signatures)
+                     for i, v in enumerate(group) if not isinstance(v, int)]
+        function = _symbolic(tape, solver._function_strings[name])
+        if name in ('rate_constants', 'interacting_mean_field_steady_state'):
+            args[-1] = args[-1][0]  # temperature
+            args += _energy_args(tape, solver)
+        else:
+            args += [mp.mpf, _Matrix]
+        results = function(*args)
+        if name == 'rate_constants':
+            results = results[0] + results[1]
+        results = [tape.ref(v) for v in results]
+        used = _needed_for(tape.nodes, results)
+        inputs = [i for i in range(len(positions)) if i in used]
+        self.positions = [positions[i] for i in inputs]
+        constants, ops, _, registers, _, bits = assemble(tape, inputs, results)
+        self.lib = lib
+        self.pointer = lib.cm_function_new(
+            mp.mp.prec, _ints(bits), len(bits), len(inputs), len(constants),
+            _encode([mp.mp.make_mpf(c) for c in constants]), len(results),
+            _ints(registers), _ints([v for ins in ops for v in ins]), len(ops))
+        weakref.finalize(self, lib.cm_function_free, self.pointer)
+
+    def __call__(self, *inputs):
+        """The results as mpf numbers, or None if one is not finite."""
+        text = self.lib.cm_function_call(
+            self.pointer, _encode([inputs[g][i] for g, i in self.positions]))
+        return None if text is None else _decode(text.decode())
+
+
+MAX_VARIANTS = 50  # recordings of one function for different signatures
+
+
+def call(solver, name, *inputs):
+    """Result of the generated function name as a list of mpf numbers, equal to
+    that of the Python function. Returns None if Python has to be used.
+
+    inputs are the arguments up to the temperature (as a list) or the
+    pressures. rate_constants returns the forward and reverse constants."""
+    if (solver.solver_backend != 'c' or not solver.use_numbers_solver
+            or not _usable(solver)):
+        return None
+    lib = library()
+    if lib is None:
+        return None
+    cache = solver.__dict__.setdefault('_c_functions', {})
+    variants = cache.setdefault(
+        (name, mp.mp.prec, solver.interaction_response_function,
+         solver._function_strings[name]), {})
+    try:
+        signatures = tuple(tuple(map(_signature, group)) for group in inputs)
+        if signatures not in variants:
+            if len(variants) >= MAX_VARIANTS:
+                return None
+            variants[signatures] = None  # stays if this fails
+            variants[signatures] = CFunction(solver, name, signatures, lib)
+    except (NotImplementedError, TypeError, AttributeError) as error:
+        warnings.warn('{} cannot use the C backend ({}: {}); using Python '
+                      'instead.'.format(name, type(error).__name__, error))
+        return None
+    function = variants[signatures]
+    if function is None:
+        return None
+    try:
+        return function(*inputs)
+    except OverflowError:  # an input is infinite or not a number
+        return None

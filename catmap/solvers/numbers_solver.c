@@ -16,7 +16,7 @@
 #include <mpfr.h>
 #define R MPFR_RNDN
 typedef struct { int op, d, a, b, c, e; } instr;
-enum { ADD, SUB, MUL, DIV, NEG, EXP, SQRT, MULSI, POWSI, SEL_LE, SEL_LT, SEL_EQ };
+enum { ADD, SUB, MUL, DIV, NEG, EXP, SQRT, MULSI, POWSI, SEL_LE, SEL_LT, SEL_EQ, SET };
 
 typedef struct {
   int nw, nin, n, ns, expo, damp; mpfr_prec_t P;
@@ -33,6 +33,12 @@ static mpfr_t *arr(int n, mpfr_prec_t p) {
   for (int i = 0; i < n; i++) { mpfr_init2(a[i], p); mpfr_set_zero(a[i], 1); }
   return a;
 }
+/* registers with their own precision: 53 bits where Python computes with floats */
+static mpfr_t *registers(int n, const int *bits) {
+  mpfr_t *a = malloc(sizeof(mpfr_t) * (n ? n : 1));
+  for (int i = 0; i < n; i++) { mpfr_init2(a[i], bits[i]); mpfr_set_zero(a[i], 1); }
+  return a;
+}
 static void run_tape(instr *t, int n, mpfr_t *w) {
   for (; n--; t++) switch (t->op) {
     case ADD: mpfr_add(w[t->d], w[t->a], w[t->b], R); break;
@@ -47,20 +53,21 @@ static void run_tape(instr *t, int n, mpfr_t *w) {
     case SEL_LE: mpfr_set(w[t->d], mpfr_lessequal_p(w[t->a], w[t->b]) ? w[t->c] : w[t->e], R); break;
     case SEL_LT: mpfr_set(w[t->d], mpfr_less_p(w[t->a], w[t->b]) ? w[t->c] : w[t->e], R); break;
     case SEL_EQ: mpfr_set(w[t->d], mpfr_equal_p(w[t->a], w[t->b]) ? w[t->c] : w[t->e], R); break;
+    case SET: mpfr_set(w[t->d], w[t->a], R); break;
   }
 }
 static const char *rd(mpfr_t *v, int n, const char *s) {
   char *e; for (int i = 0; i < n; i++) { mpfr_strtofr(v[i], s, &e, 16, R); s = e; } return s;
 }
-/* fidx, jidx: registers of the residual and the Jacobian (-1: zero entry);
+/* bits: precision of each register; fidx, jidx: registers of the residual and the Jacobian (-1: zero entry);
  * site: site index of each species, the free site last on its site;
  * consts: values of the registers after the nin inputs */
-ctx *cm_new(int prec, int nw, int nin, int nconst, const char *consts, int th0, int n, int ns,
+ctx *cm_new(int prec, const int *bits, int nw, int nin, int nconst, const char *consts, int th0, int n, int ns,
             int *fidx, int *jidx, int *site, const char *tot, int expo, int damp,
             instr *tres, int ntres, instr *tjac, int ntjac) {
   ctx *c = calloc(1, sizeof *c);
   c->P = prec; c->nw = nw; c->nin = nin; c->n = n; c->ns = ns; c->expo = expo; c->damp = damp; c->th0 = th0;
-  c->w = arr(nw, prec); rd(c->w + nin, nconst, consts);
+  c->w = registers(nw, bits); rd(c->w + nin, nconst, consts);
 #define DUP(dst, src, m, T) c->dst = malloc((m) * sizeof(T) + 1); memcpy(c->dst, src, (m) * sizeof(T))
   DUP(fidx, fidx, n, int); DUP(jidx, jidx, n * n, int); DUP(site, site, n, int);
   DUP(tres, tres, ntres, instr); DUP(tjac, tjac, ntjac, instr);
@@ -173,19 +180,23 @@ static int newton_step(ctx *c, mpfr_t *x) {         /* step in c->b; needs w, xq
   }
   return lu(c);
 }
-/* theta, x and the residual as "mantissa(hex) exponent" pairs */
-static char *out(ctx *c) {
+/* append q to the text p as "mantissa(hex) exponent " */
+static char *put(char *p, mpfr_ptr q, mpz_t z) {
+  long e = 0; if (!q || mpfr_zero_p(q)) mpz_set_ui(z, 0); else e = mpfr_get_z_2exp(z, q);
+  return p + gmp_sprintf(p, "%Zx %ld ", z, e);
+}
+static char *out(ctx *c) {                          /* theta, x and the residual */
   char *p = c->buf; mpz_t z; mpz_init(z);
   for (int v = 0; v < 2 * c->n + 1; v++) {
     mpfr_ptr q = v < c->n ? c->th[v] : v < 2 * c->n ? c->x0[v - c->n] : c->resid;
-    long e = 0; if (mpfr_zero_p(q)) mpz_set_ui(z, 0); else e = mpfr_get_z_2exp(z, q);
-    p += gmp_sprintf(p, "%Zx %ld ", z, e);
+    p = put(p, q, z);
   }
   mpz_clear(z); return c->buf;
 }
 /* status: 0 converged, 1 guess already converged, 2 cancelled, 3 out of iterations,
- *         4 singular LU, 5 infinite or not a number (4 and 5: caller falls back to Python) */
-const char *cm_solve(ctx *c, const char *in, const char *x, const char *tol, int maxiter, int *status, int *iter) {
+ *         4 singular LU, 5 infinite, not a number or
+ *         out of range (4 and 5: caller falls back to Python) */
+static const char *solve(ctx *c, const char *in, const char *x, const char *tol, int maxiter, int *status, int *iter) {
   int n = c->n, i = 1, cancel = 0;
   rd(c->w, c->th0, in); rd(c->x0, n, x); rd(&c->tol, 1, tol);
   theta_of(c, c->x0); residual(c); infnorm(c, c->resid);
@@ -213,6 +224,14 @@ const char *cm_solve(ctx *c, const char *in, const char *x, const char *tol, int
   }
   *status = 2; return out(c);
 }
+/* mpmath has no limits on the exponent, MPFR has (about 2^62) */
+static int out_of_range(void) { return mpfr_underflow_p() || mpfr_overflow_p(); }
+const char *cm_solve(ctx *c, const char *in, const char *x, const char *tol, int maxiter, int *status, int *iter) {
+  mpfr_clear_flags();
+  const char *text = solve(c, in, x, tol, maxiter, status, iter);
+  if (out_of_range()) *status = 5;
+  return text;
+}
 /* residual and Jacobian at x (theta, f, J as text), for the tests; free with cm_free_text */
 char *cm_fj(ctx *c, const char *in, const char *x) {
   int n = c->n; size_t cap = (size_t)(n * n + 2 * n + 1) * (c->P / 4 + 64); char *buf = malloc(cap), *p = buf;
@@ -220,10 +239,9 @@ char *cm_fj(ctx *c, const char *in, const char *x) {
   theta_of(c, c->x0); residual(c); run_tape(c->tjac, c->ntjac, c->w);
   mpz_t z; mpz_init(z);
   for (int v = 0; v < n * n + 2 * n; v++) {
-    int r = v < 2 * n ? 0 : c->jidx[v - 2 * n]; long e = 0;
+    int r = v < 2 * n ? 0 : c->jidx[v - 2 * n];
     mpfr_ptr q = v < n ? c->th[v] : v < 2 * n ? F(v - n) : r < 0 ? NULL : c->w[r];
-    if (!q || mpfr_zero_p(q)) mpz_set_ui(z, 0); else e = mpfr_get_z_2exp(z, q);
-    p += gmp_sprintf(p, "%Zx %ld ", z, e);
+    p = put(p, q, z);
   }
   mpz_clear(z); return buf;
 }
@@ -239,3 +257,27 @@ void cm_free(ctx *c) {
   free(c->fidx); free(c->jidx); free(c->site); free(c->tres); free(c->tjac);
   free(c->ptr); free(c->buf); free(c);
 }
+
+/* A single recorded function: inputs -> results, without the Newton solver */
+typedef struct { int nw, nin, nout, nt; mpfr_t *w; int *idx; instr *t; char *buf; } function;
+
+function *cm_function_new(int prec, const int *bits, int nw, int nin, int nconst, const char *consts,
+                          int nout, int *idx, instr *t, int nt) {
+  function *c = calloc(1, sizeof *c);
+  c->nw = nw; c->nin = nin; c->nout = nout; c->nt = nt;
+  c->w = registers(nw, bits); rd(c->w + nin, nconst, consts);
+  DUP(idx, idx, nout, int); DUP(t, t, nt, instr);
+  c->buf = malloc((size_t)(nout + 1) * (prec / 4 + 64));
+  return c;
+}
+/* the results as text, or NULL if one is infinite or not a number, or the range was exceeded */
+const char *cm_function_call(function *c, const char *in) {
+  char *p = c->buf; *p = 0;
+  mpfr_clear_flags(); rd(c->w, c->nin, in); run_tape(c->t, c->nt, c->w);
+  if (out_of_range()) return NULL;
+  for (int v = 0; v < c->nout; v++) if (!mpfr_number_p(c->w[c->idx[v]])) return NULL;
+  mpz_t z; mpz_init(z);
+  for (int v = 0; v < c->nout; v++) p = put(p, c->w[c->idx[v]], z);
+  mpz_clear(z); return c->buf;
+}
+void cm_function_free(function *c) { unarr(c->w, c->nw); free(c->idx); free(c->t); free(c->buf); free(c); }

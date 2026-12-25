@@ -392,10 +392,12 @@ class GeneralizedLinearScaler(ScalerBase):
             :TODO:
         """
         if self.adsorbate_interaction_model not in ['ideal',None]:
-            params =  self.get_formation_energy_interaction_parameters(descriptors)
+            params = self._cached_rxn_parameters(descriptors,
+                    self.get_formation_energy_interaction_parameters)
             return params
         else:
-            params = self.get_formation_energy_parameters(descriptors)
+            params = self._cached_rxn_parameters(descriptors,
+                    self.get_formation_energy_parameters)
             return params
 
     def get_formation_energy_parameters(self,descriptors):
