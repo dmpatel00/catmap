@@ -31,6 +31,18 @@ uses it automatically, which makes the arbitrary-precision solvers about
 
     pip install ".[fast]"
 
+For a much larger speedup (about 6x on the regression models, with
+identical results), the numbers solver can run in C. Set this in the
+setup file (`.mkm`):
+
+    solver_backend = 'c'
+
+It needs a C compiler and the MPFR and GMP headers (`libmpfr-dev` on
+Debian/Ubuntu, `mpfr` in conda or Homebrew). The C code is compiled once,
+on first use; if the headers are not found, point `CFLAGS` and `LDFLAGS`
+to them. If it cannot be compiled CatMAP warns and uses the Python
+solver.
+
 Check the installation with:
 
     python -c "import catmap; print(catmap.__version__)"

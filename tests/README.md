@@ -56,7 +56,16 @@ converge directly, so the harness ramps `interaction_strength` from 0 to
 1 in steps of 0.05, each step starting from the previous coverages
 (`ramp`).
 
-The fast tests (about a minute in total) run by default and in CI. The
+Every model is run twice against the same references: with the Python
+numbers solver and with the C backend (`solver_backend = 'c'`). The C
+tests are skipped if there is no C compiler or MPFR; set
+`CATMAP_REQUIRE_C=1`, as CI does, to make that a failure.
+`test_c_backend.py` also does each solve of a few small models with both
+backends and requires all digits to be the same. If you change the
+Newton iteration in `solver_base.py` or `numbers_solver.py`, make the
+same change in `numbers_solver.c`.
+
+The fast tests (under two minutes in total) run by default and in CI. The
 slow tests run the tutorial settings unchanged; they are skipped unless
 you pass `--run-slow`:
 
