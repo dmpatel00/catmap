@@ -405,37 +405,24 @@ class MeanFieldSolver(SolverBase):
                    and self.fix_x_star == True): # Fixing x_star
                 # Scenario 4: Both an empty site and adsorbate in the rate equation
                 # need to use chain rule.
+                # With theta the coverage of d_wrt and s the empty sites,
+                # d/dtheta (theta^a * s^m)
+                #     = -m * theta^a * s^(m-1) + a * theta^(a-1) * s^m
+                # because ds/dtheta = -1. d_wrt is never a site here, since
+                # ads_idxs holds adsorbates only.
                 ads_mult = ads_idxs.count(d_idx)
-                # Account for the fact that d/dsite doesnt have
-                # a -1 pre-multiplier while d/dads does
-                if d_wrt not in self.site_names:
-                    site_mult = -1 * sites.count(d_site) #negative 1 to account for d_site/d_ads
-                else:
-                    site_mult = sites.count(d_site)
-
+                site_mult = sites.count(d_site)
                 ads_str = 'theta['+str(d_idx)+']'
-                if self.use_numbers_solver and not self.fix_x_star:
-                    # Writing the steady state functions as a function
-                    # of the coverage of free sites works only if using
-                    # the numbers solver.
-                    site_str = '*theta['+str(adsorbate_names.index(d_site))+']'
-                else:
-                    site_str = 's['+str(self.site_names.index(d_site))+']'
+                site_str = 's['+str(self.site_names.index(d_site))+']'
 
                 sites = [s for s in sites if s != d_site] #remove d_site
                 #from the site list
                 ads_idxs = [a for a in ads_idxs if a != d_idx] #remove d_idx
                 #for adsorbate list
 
-                if (-site_mult-1):
-                    op = '*'
-                else:
-                    op = ''
-
-                mult_rule = '('+str(site_mult)+'*'+ads_str+op+'*'.join(
-                        [site_str]*(-site_mult-1)) # cvg*d_site
-                mult_rule += ' + '+str(ads_mult)+'*'+site_str+'*'.join(
-                        [ads_str]*(ads_mult-1))+ ')'
+                d_empty = [str(-site_mult)] + [ads_str]*ads_mult + [site_str]*(site_mult-1)
+                d_ads = [str(ads_mult)] + [ads_str]*(ads_mult-1) + [site_str]*site_mult
+                mult_rule = '('+'*'.join(d_empty)+' + '+'*'.join(d_ads)+')'
                 rate_string += '*'+mult_rule
 
             elif (self.use_numbers_solver == True and self.fix_x_star == False):
@@ -594,6 +581,14 @@ class MeanFieldSolver(SolverBase):
         subdict['shift_copy_idxs'] = 'shift_copy_idxs = ' + repr(shift_copy_idxs)
         return subdict
 
+    @staticmethod
+    def net_stoichiometry(rxn, species):
+        """Net number of `species` formed when the elementary step `rxn` runs
+        forward once. A species can be on both sides of a step, as A* is in
+        A* + * + A_g -> 2A*, so both sides have to be counted.
+        """
+        return rxn[-1].count(species) - rxn[0].count(species)
+
     def rate_equations(self):
         """Compose analytical expressions for the reaction rates and
         change of surface species wrt time (dc/dt).
@@ -653,11 +648,9 @@ class MeanFieldSolver(SolverBase):
             # else it will have dimensions of n x n
             dcdt_str = 'dtheta_dt['+str(i)+'] = '
             for j,rxn in enumerate(self.elementary_rxns):
-                rxnCounts = [-1.0*rxn[0].count(ads), 1.0*rxn[-1].count(ads)]
-                rxnOrder = [o for o in rxnCounts if o]
+                rxnOrder = self.net_stoichiometry(rxn, ads)
                 if rxnOrder:
-                    rxnOrder = rxnOrder[0]
-                    dcdt_str += ' + ' + str(int(rxnOrder))+'*r['+str(j)+']'
+                    dcdt_str += ' + ' + str(rxnOrder)+'*r['+str(j)+']'
             if dcdt_str.endswith('= '):
                 dcdt_str += '0'
             dcdt_strings.append(dcdt_str)
@@ -732,17 +725,13 @@ class MeanFieldSolver(SolverBase):
                 # Iterate over the elementary reactions such that
                 # we get how much of the species are present
                 for k, rxn in enumerate(self.elementary_rxns):
-                    # Get the number of ads_i in the forward and reverse
-                    # reaction, to be used to construct f from the rate
-                    # equations
-                    rxnCounts = [-1.0*rxn[0].count(ads_i),
-                                  1.0*rxn[-1].count(ads_i)]
-                    rxnOrder = [o for o in rxnCounts if o]
+                    # Get the net number of ads_i formed by the reaction,
+                    # to be used to construct f from the rate equations
+                    rxnOrder = self.net_stoichiometry(rxn, ads_i)
                     # In the following, the drdx term is constructed
                     # and then multiplied by the reaction order to get
                     # the df/dx term.
                     if rxnOrder:
-                        rxnOrder = rxnOrder[0]
                         fRate_string = self.rate_equation_term(rxn[0], 'kf['+str(k)+']', ads_j, adsorbate_names)
                         rRate_string = self.rate_equation_term(rxn[-1], 'kr['+str(k)+']', ads_j, adsorbate_names)
                         if adsorbate_interactions == True:
@@ -762,7 +751,7 @@ class MeanFieldSolver(SolverBase):
                         elif fRate_string == rRate_string == '0':
                             dr_dx = None
                         if dr_dx:
-                            J_str += ' + ' + str(int(rxnOrder))+'*'+dr_dx
+                            J_str += ' + ' + str(rxnOrder)+'*'+dr_dx
                 J_strings.append(J_str)
         return J_strings
 
