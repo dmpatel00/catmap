@@ -2,6 +2,7 @@ import abc
 import csv
 from typing import List, Dict, Any, Sequence
 
+from . import c_backend
 from .solver_base import NewtonRootNumbers
 
 
@@ -393,6 +394,16 @@ class SteadyStateNumbersSolver:
             raise ValueError(
                 "No initial numbers supplied. Mapper must supply initial guess"
             )
+        if self.solver_backend == "c":
+            solution = c_backend.solve_numbers(
+                self, rxn_parameters, steady_state_fn, c0)
+            if solution is not None:
+                return solution
+            # not solvable in C: continue with the Python solver
+        elif self.solver_backend not in (None, "python"):
+            raise AttributeError(
+                "solver_backend must be 'python' or 'c', not {!r}".format(
+                    self.solver_backend))
         totheta = get_theta_converter(self.numbers_type)
         self._rxn_parameters = rxn_parameters
         # Get the number of empty sites, remove 1 because we do

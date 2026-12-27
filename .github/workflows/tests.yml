@@ -21,9 +21,13 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
+      - name: Install MPFR (for the C backend)
+        run: sudo apt-get update && sudo apt-get install -y libmpfr-dev
       - name: Install catmap
         run: python -m pip install ".[tests]"
       - name: Run tests
+        env:
+          CATMAP_REQUIRE_C: "1"  # fail, not skip, if the C backend cannot be built
         run: python -m pytest tests catmap -p no:cacheprovider
 
   slow:
@@ -36,9 +40,13 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
+      - name: Install MPFR (for the C backend)
+        run: sudo apt-get update && sudo apt-get install -y libmpfr-dev
       - name: Install catmap
         run: python -m pip install ".[tests]"
       - name: Run slow tests
+        env:
+          CATMAP_REQUIRE_C: "1"
         run: python -m pytest tests/test_tutorial_regression.py --run-slow -m slow -p no:cacheprovider
 
   tutorials:

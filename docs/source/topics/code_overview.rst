@@ -237,6 +237,14 @@ variants of each class are listed below. Required attributes are
       binary. Can be 'mpmath' for multiple precision or 'numpy' for
       normal floats. Note that 'numpy' rarely works. Defaults to
       'mpmath'. [string]
+   -  solver\_backend - 'python' or 'c'. With 'c' the numbers solver
+      (use\_numbers\_solver = True) runs in C, which is several times
+      faster and gives the same results. Needs a C compiler and the MPFR
+      and GMP headers; without them, and for the options DEBUG and
+      fix\_x\_star, the Python solver is used. If the headers are in an
+      unusual place, set the environment variables CFLAGS and LDFLAGS.
+      The compiled library is kept in ~/.cache/catmap (or
+      CATMAP\_CACHE\_DIR). Defaults to 'python'. [string]
 
 -  *Parser:*
 

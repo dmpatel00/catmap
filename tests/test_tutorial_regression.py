@@ -22,8 +22,14 @@ CASES = [pytest.param(name, tier, id='{}-{}'.format(name, tier),
 
 
 @pytest.mark.parametrize('name, tier', CASES)
-def test_tutorial_model_results(name, tier, tmp_path, request):
-    results = tm.run_model(name, tmp_path, tier)
+@pytest.mark.parametrize('backend', ['python', 'c'])
+def test_tutorial_model_results(name, tier, backend, tmp_path, request):
+    if backend == 'c':
+        if request.config.getoption('--update-references'):
+            pytest.skip('references are made with the Python solver')
+        request.getfixturevalue('c_library')
+    results = tm.run_model(name, tmp_path, tier,
+                           attrs=dict(solver_backend=backend))
     assert results.get('coverage', {}).get('points'), 'model found no solutions'
     if request.config.getoption('--update-references'):
         tm.save_reference(name, tier, results)

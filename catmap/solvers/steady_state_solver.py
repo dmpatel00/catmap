@@ -7,6 +7,7 @@ except ImportError:
     fmin = None
 
 from catmap.functions import numerical_jacobian
+from catmap.functions import row_of_max  # used by the generated functions
 import math
 from string import Template
 import random
