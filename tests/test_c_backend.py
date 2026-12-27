@@ -14,6 +14,7 @@ import pytest
 import catmap
 from catmap.solvers import c_backend
 import tutorial_models as tm
+from test_rate_consistency import alkaline_her_with_gas_energies
 
 
 def _solver_modules():
@@ -51,11 +52,12 @@ def side_by_side(monkeypatch, c_library):
         def check_rate_functions(self, fn, jac):
             """Rates and Jacobian at coverages far from the solution."""
             kind = backend._kind(fn)
-            model = backend.get_model(self, kind, len(self._rxn_parameters))
+            groups = backend._input_groups(self, kind)
+            model = backend.get_model(self, kind, groups)
             spread = rng.choice([0, 1, 5, 20])
             x = [mp.mpf(rng.uniform(.1, 3))*mp.mpf(10)**-rng.uniform(0, spread)
                  for _ in range(model.n)]
-            theta, f, J = model.evaluate(backend._input_values(self, kind), x)
+            theta, f, J = model.evaluate(groups, x)
             expected = self.change_x_to_theta(x)
             assert _raw(theta) == _raw(expected)
             assert _raw(f) == _raw(fn(expected))
@@ -116,6 +118,13 @@ def test_same_numbers_as_python(name, attrs, tmp_path, side_by_side):
         assert side_by_side['low'] and side_by_side['high']
 
 
+def test_gas_energies_that_are_rounded(tmp_path, monkeypatch, side_by_side):
+    """Sums of float energies are rounded to double precision, as in Python."""
+    monkeypatch.chdir(tmp_path)
+    alkaline_her_with_gas_energies(tmp_path, solver_backend='c')
+    assert side_by_side['solved'] and not side_by_side['left to Python']
+
+
 def test_exponential_numbers(tmp_path, side_by_side):
     """Often singular: those solves continue in Python."""
     tm.run_model('HER', tmp_path, 'fast', attrs=dict(
@@ -137,6 +146,7 @@ def _tape_value(fn, x):
             a[0]*a[1] if op == 'mul' else
             (a[0]/a[1] if a[1] else mp.nan) if op == 'div' else
             -a[0] if op == 'neg' else
+            +a[0] if op == 'mpf' else
             values[args[0]]*args[1] if op == 'mulsi' else
             values[args[0]]**args[1] if op == 'powsi' and values[args[0]] else
             mp.nan if op == 'powsi' else
@@ -220,7 +230,7 @@ def test_nan_and_infinity_are_left_to_python(numerator, c_library):
     # registers: 0, 1 coverages; 2 constant; 3 zero; 4 constant/zero
     rates = [ops['sub'], 3, 0, 0, 0, 0, ops['div'], 4, 2, 3, 0, 0]
     model = c_library.cm_new(
-        100, 5, 2, 1, c_backend._encode([numerator]), 0, 2, 1, ints([4, 4]),
+        100, ints([100]*5), 5, 2, 1, c_backend._encode([numerator]), 0, 2, 1, ints([4, 4]),
         ints([-1]*4), ints([0, 0]), c_backend._encode([1]), 0, 10,
         ints(rates), 2, ints([]), 0)
     status, n_iter = ctypes.c_int(), ctypes.c_int()

@@ -2,6 +2,7 @@
 input numbers does not matter."""
 import os
 import shutil
+import warnings
 
 import numpy as np
 import pytest
@@ -9,7 +10,7 @@ import pytest
 import tutorial_models as tm
 
 
-def _alkaline_her(workdir, **attrs):
+def alkaline_her_with_gas_energies(workdir, **attrs):
     """The alkaline HER model on Pt with gas energies other than zero.
 
     The energy of a state of gases and free sites is then a sum of floats that
@@ -34,14 +35,19 @@ def _alkaline_her(workdir, **attrs):
     return model
 
 
-@pytest.mark.parametrize('use_numbers_solver', [True, False])
-def test_net_rates_balance(use_numbers_solver, tmp_path, monkeypatch):
+@pytest.mark.parametrize('attrs', [
+    dict(use_numbers_solver=True), dict(use_numbers_solver=False),
+    dict(solver_backend='c')], ids=['numbers', 'coverages', 'c'])
+def test_net_rates_balance(attrs, tmp_path, monkeypatch, request):
     """At steady state H* is formed as fast as it is consumed: Volmer rate =
     2 Tafel + Heyrovsky. The Volmer step is close to equilibrium, so its net
     rate is wrong if the energies in the solver and in the rates differ in the
     last digit."""
+    if attrs.get('solver_backend') == 'c':
+        request.getfixturevalue('c_library')
+        warnings.filterwarnings('error', message='.*C backend')
     monkeypatch.chdir(tmp_path)
-    model = _alkaline_her(tmp_path, use_numbers_solver=use_numbers_solver)
+    model = alkaline_her_with_gas_energies(tmp_path, **attrs)
     assert len(model.rate_map) >= 6
     for point, (volmer, tafel, heyrovsky) in model.rate_map:
         error = abs(volmer - 2*tafel - heyrovsky)
