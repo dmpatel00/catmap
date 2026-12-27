@@ -114,15 +114,31 @@ class Tape:
         kinds = self.kind(a), self.kind(b)
         if 'm' in kinds or 'x' not in kinds:
             return fn(a, b)
-        first = kinds[0] == 'x'
-        _, op, ca, cb, yes, no = self.nodes[a.i if first else b.i]
-        cond = Condition(self, op, Sym(self, ca), Sym(self, cb))
-        yes, no = Sym(self, yes), Sym(self, no)
-        if first:
-            return self.select(cond, self.apply(fn, yes, b),
-                               self.apply(fn, no, b))
-        return self.select(cond, self.apply(fn, a, yes),
-                           self.apply(fn, a, no))
+        return self.branch(lambda values: self.apply(fn, *values), [a, b])
+
+    def branch(self, fn, values):
+        """fn(values) for both outcomes of the first choice in values."""
+        choice = next(self.nodes[v.i][1:4] for v in values
+                      if self.kind(v) == 'x')
+
+        def decided(value, outcome):
+            while self.kind(value) == 'x' and (
+                    self.nodes[value.i][1:4] == choice):
+                value = self.plain(self.nodes[value.i][4 if outcome else 5])
+            return value
+        op, a, b = choice
+        return self.select(
+            Condition(self, op, Sym(self, a), Sym(self, b)),
+            fn([decided(v, True) for v in values]),
+            fn([decided(v, False) for v in values]))
+
+    def plain(self, i):
+        """Node i as a number of the right type if it is a constant."""
+        node = self.nodes[i]
+        if node[0] != 'const':
+            return Sym(self, i)
+        value = mp.mp.make_mpf(node[1])
+        return value if node[2] == 'm' else float(value)
 
     def select(self, cond, a, b):
         """a if cond else b, decided when the operations are replayed."""
@@ -161,8 +177,12 @@ class Tape:
 
     def sum(self, values, start=0):
         values = list(values)
-        if (len(values) > 2 and any(isinstance(v, Sym) for v in values)
-                and 'm' not in [self.kind(v) for v in values[:3]]):
+        kinds = [self.kind(v) for v in values]
+        leading = kinds[:kinds.index('m')] if 'm' in kinds else kinds
+        if 'x' in leading:
+            return self.branch(lambda values: self.sum(values, start), values)
+        floats = [v for v in values[:len(leading)] if not _is(v, 0)]
+        if len(floats) > 2 and any(isinstance(v, Sym) for v in floats):
             # Python 3.12 and later correct the rounding errors of such sums
             return self.node('unsupported', 'sum of floats')
         return sum(values, start)
@@ -210,7 +230,7 @@ class Sym:
         self.tape, self.i = tape, i
 
     def __neg__(self):
-        return self.tape.apply(lambda a, _: a.tape.node('neg', a.i), self, 0)
+        return self.tape.apply(_neg, self, 0)
 
     def __add__(self, other):
         return self.tape.apply(_add, self, other)
@@ -244,10 +264,12 @@ class Sym:
     def __eq__(self, other): return Condition(self.tape, 'eq', self, other)
 
 
-# At least one of a and b is a Sym; its kind and that of the other number are
-# known, except that one may be 'x' if the other is an mpf.
+# The kinds of a and b are known, except that one may be 'x' if the other is an
+# mpf. Both can be plain numbers after a choice between constants.
 
 def _add(a, b):
+    if not isinstance(a, Sym) and not isinstance(b, Sym):
+        return a + b
     if not isinstance(a, Sym):
         a, b = b, a
     if _is(b, 0):
@@ -255,7 +277,13 @@ def _add(a, b):
     return a.tape.commutative('add', a, b)
 
 
+def _neg(a, _):
+    return a.tape.node('neg', a.i) if isinstance(a, Sym) else -a
+
+
 def _sub(a, b):
+    if not isinstance(a, Sym) and not isinstance(b, Sym):
+        return a - b
     tape = a.tape if isinstance(a, Sym) else b.tape
     if _is(b, 0):
         return tape.same_value(a, b)
@@ -265,6 +293,8 @@ def _sub(a, b):
 
 
 def _mul(a, b):
+    if not isinstance(a, Sym) and not isinstance(b, Sym):
+        return a*b
     if not isinstance(a, Sym):
         a, b = b, a
     tape = a.tape
@@ -280,6 +310,8 @@ def _mul(a, b):
 
 
 def _pow(a, n):
+    if not isinstance(a, Sym):
+        return a**n
     tape = a.tape
     if tape.kind(a) == 'f':
         node = tape.nodes[a.i]
@@ -293,6 +325,8 @@ def _pow(a, n):
 
 
 def _div(a, b):
+    if not isinstance(a, Sym) and not isinstance(b, Sym):
+        return a/b
     tape = a.tape if isinstance(a, Sym) else b.tape
     if _is(a, 0):
         return mp.mpf(0) if 'm' in (tape.kind(a), tape.kind(b)) else 0
@@ -329,46 +363,58 @@ def _function_sources(solver, kind):
             for f in ('steady_state', 'jacobian')]
 
 
-def record(solver, kind, n_params):
+def _signature(value):
+    """What a recording depends on: the kind of a number, and the value of an
+    integer, which is treated as part of the function."""
+    if isinstance(value, mp.mpf):
+        return 'm'
+    if isinstance(value, float):  # also numpy.float64
+        return 'f'
+    if type(value) is int:
+        return value
+    raise NotImplementedError('input of type ' + type(value).__name__)
+
+
+def _inputs(tape, signatures):
+    """Symbolic numbers for groups of inputs, and the positions (group, index)
+    of those that get a value. Integers are used as they are."""
+    groups = [[v if isinstance(v, int) else tape.node('input', g, i, v)
+               for i, v in enumerate(group)]
+              for g, group in enumerate(signatures)]
+    positions = [(g, i) for g, group in enumerate(signatures)
+                 for i, v in enumerate(group) if not isinstance(v, int)]
+    return groups, positions
+
+
+def record(solver, kind, signatures):
     """Record the steady-state function and the Jacobian of a model on one
     tape, so that the Jacobian reuses the rate constants and rates of the
-    steady-state function. kind is 'ideal' or 'interacting'.
+    steady-state function. kind is 'ideal' or 'interacting', signatures those
+    of _input_groups().
 
-    Returns (nodes, number of input nodes, nodes of dtheta/dt, nodes of the
-    Jacobian by row with -1 for zero, number of species). The coverages are
-    the last inputs."""
+    Returns (tape, positions of the inputs, nodes of dtheta/dt, nodes of the
+    Jacobian by row with -1 for zero, number of species). The first nodes are
+    these inputs and then the coverages."""
     tape = Tape()
     n = len(solver.adsorbate_names) + len(solver.site_names) - 1
 
-    def inputs(name, count):
-        return [tape.node('input', name, i) for i in range(count)]
-
     functions = [_symbolic(tape, source)
                  for source in _function_sources(solver, kind)]
-
-    # same order as _input_values()
+    groups, positions = _inputs(tape, signatures)
+    theta = [tape.node('input', 'theta', i) for i in range(n)]
     if kind == 'ideal':
-        n_rxns = len(solver.elementary_rxns)
-        kf, kr = inputs('kf', n_rxns), inputs('kr', n_rxns)
-        p = inputs('p', len(solver.gas_names))
-        theta = inputs('theta', n)
+        kf, kr, p = groups
         args = (kf, kr, theta, p, mp.mpf, _Matrix)
     else:
-        params = inputs('rxn_parameters', n_params)
-        p = inputs('p', len(solver.gas_names))
-        gas_energies = inputs('gas_energies', len(solver._gas_energies))
-        site_energies = inputs('site_energies', len(solver._site_energies))
-        T = inputs('T', 1)[0]
-        theta = inputs('theta', n)
+        params, p, gas_energies, site_energies, (T,) = groups
         args = (params, theta, p, gas_energies, site_energies, T,
                 *_energy_args(tape, solver))
-    n_inputs = len(tape.nodes)
     dtheta_dt = [tape.ref(v) for v in functions[0](*args)]
     jacobian = [-1 if _is(v, 0) else tape.ref(v)
                 for row in functions[1](*args) for v in row]
     if len(dtheta_dt) != n or len(jacobian) != n*n:
         raise NotImplementedError('unexpected size of the rate functions')
-    return tape, n_inputs, dtheta_dt, jacobian, n
+    return tape, positions, dtheta_dt, jacobian, n
 
 
 def _arguments(node):
@@ -555,8 +601,10 @@ def _ints(values):
 class CModel:
     """The recorded functions of one model, loaded in the C library."""
 
-    def __init__(self, solver, kind, n_params, lib):
-        tape, n_inputs, dtheta_dt, jacobian, n = record(solver, kind, n_params)
+    def __init__(self, solver, kind, signatures, lib):
+        tape, self.positions, dtheta_dt, jacobian, n = record(
+            solver, kind, signatures)
+        n_inputs = len(self.positions) + n
         constants, f_ops, j_ops, f_reg, j_reg, bits = assemble(
             tape, range(n_inputs), dtheta_dt, jacobian)
         sites, site_index, totals = _sites(solver)
@@ -572,11 +620,15 @@ class CModel:
             flat[0], len(f_ops), flat[1], len(j_ops))
         weakref.finalize(self, lib.cm_free, self.pointer)
 
-    def solve(self, inputs, x0, tolerance, maxiter):
+    def _encode_inputs(self, groups):
+        return _encode([groups[g][i] for g, i in self.positions])
+
+    def solve(self, groups, x0, tolerance, maxiter):
         """Returns (return code, iterations, coverages, numbers, residual)."""
         status, n_iter = ctypes.c_int(), ctypes.c_int(1)
         text = self.lib.cm_solve(
-            self.pointer, _encode(inputs), _encode(x0), _encode([tolerance]),
+            self.pointer, self._encode_inputs(groups), _encode(x0),
+            _encode([tolerance]),
             maxiter, ctypes.byref(status), ctypes.byref(n_iter))
         if status.value in (SINGULAR, NOT_A_NUMBER):
             return status.value, n_iter.value, None, None, None
@@ -585,9 +637,10 @@ class CModel:
         return (status.value, n_iter.value, values[:n], values[n:2*n],
                 values[2*n])
 
-    def evaluate(self, inputs, x):
+    def evaluate(self, groups, x):
         """(coverages, dtheta/dt, Jacobian by row) at the numbers x."""
-        pointer = self.lib.cm_fj(self.pointer, _encode(inputs), _encode(x))
+        pointer = self.lib.cm_fj(
+            self.pointer, self._encode_inputs(groups), _encode(x))
         try:
             values = _decode(ctypes.string_at(pointer).decode())
         finally:
@@ -611,34 +664,46 @@ def _kind(steady_state_fn):
             }.get(getattr(steady_state_fn, '__name__', None))
 
 
-def _input_values(solver, kind):
-    """Values of the inputs of record(), without the coverages."""
+def _input_groups(solver, kind):
+    """The inputs of the steady-state function, without the coverages."""
     if kind == 'ideal':
-        return (list(solver._kf) + list(solver._kr)
-                + solver._template_pressures())
+        return solver._kf, solver._kr, solver._template_pressures()
     params, p, gas_energies, site_energies, T = solver._template_inputs()
-    return params + p + gas_energies + site_energies + [T]
+    return params, p, gas_energies, site_energies, [T]
 
 
-def get_model(solver, kind, n_params):
+MAX_VARIANTS = 50  # recordings of one function for different signatures
+
+
+def _warn_not_recorded(what, error):
+    warnings.warn('{} cannot use the C backend ({}: {}); using Python '
+                  'instead.'.format(what, type(error).__name__, error))
+
+
+def get_model(solver, kind, groups):
     """The CModel for the current settings of solver, or None if the model
     cannot be recorded or the C library is not available."""
     lib = library()
     if lib is None:
         return None
     models = solver.__dict__.setdefault('_c_models', {})
-    key = (kind, n_params, mp.mp.prec, solver.numbers_type,
+    try:
+        signatures = tuple(tuple(map(_signature, group)) for group in groups)
+    except NotImplementedError as error:
+        _warn_not_recorded('This model', error)
+        return None
+    key = (kind, signatures, mp.mp.prec, solver.numbers_type,
            solver.max_damping_iterations, repr(_sites(solver)),
            solver.interaction_response_function,
            tuple(_function_sources(solver, kind)))
     if key not in models:
+        if len(models) >= MAX_VARIANTS:
+            return None
+        models[key] = None  # stays if this fails
         try:
-            models[key] = CModel(solver, kind, n_params, lib)
+            models[key] = CModel(solver, kind, signatures, lib)
         except (NotImplementedError, TypeError, AttributeError) as error:
-            warnings.warn('This model cannot use the C backend ({}: {}); '
-                          'using the Python solver instead.'.format(
-                              type(error).__name__, error))
-            models[key] = None
+            _warn_not_recorded('This model', error)
     return models[key]
 
 
@@ -655,12 +720,13 @@ def solve_numbers(solver, rxn_parameters, steady_state_fn, c0):
         return None
     solver._rxn_parameters = rxn_parameters
     solver.steady_state_function = steady_state_fn
-    model = get_model(solver, kind, len(rxn_parameters))
+    groups = _input_groups(solver, kind)
+    model = get_model(solver, kind, groups)
     if model is None:
         return None
     try:
         status, n_iter, theta, x, resid = model.solve(
-            _input_values(solver, kind), c0, solver.tolerance,
+            groups, c0, solver.tolerance,
             solver.max_rootfinding_iterations)
     except OverflowError:  # an input is infinite or not a number
         return None
@@ -684,18 +750,6 @@ def solve_numbers(solver, rxn_parameters, steady_state_fn, c0):
 
 # --- Single functions -----------------------------------------------------------
 
-def _signature(value):
-    """What a recording depends on: the kind of a number, and the value of an
-    integer, which is treated as part of the function."""
-    if isinstance(value, mp.mpf):
-        return 'm'
-    if isinstance(value, float):  # also numpy.float64
-        return 'f'
-    if type(value) is int:
-        return value
-    raise NotImplementedError('input of type ' + type(value).__name__)
-
-
 class CFunction:
     """One of the generated functions, loaded in the C library.
 
@@ -703,11 +757,7 @@ class CFunction:
 
     def __init__(self, solver, name, signatures, lib):
         tape = Tape()
-        args = [[v if isinstance(v, int) else tape.node('input', g, i, v)
-                 for i, v in enumerate(group)]
-                for g, group in enumerate(signatures)]
-        positions = [(g, i) for g, group in enumerate(signatures)
-                     for i, v in enumerate(group) if not isinstance(v, int)]
+        args, positions = _inputs(tape, signatures)
         function = _symbolic(tape, solver._function_strings[name])
         if name in ('rate_constants', 'interacting_mean_field_steady_state'):
             args[-1] = args[-1][0]  # temperature
@@ -736,9 +786,6 @@ class CFunction:
         return None if text is None else _decode(text.decode())
 
 
-MAX_VARIANTS = 50  # recordings of one function for different signatures
-
-
 def call(solver, name, *inputs):
     """Result of the generated function name as a list of mpf numbers, equal to
     that of the Python function. Returns None if Python has to be used.
@@ -763,8 +810,7 @@ def call(solver, name, *inputs):
             variants[signatures] = None  # stays if this fails
             variants[signatures] = CFunction(solver, name, signatures, lib)
     except (NotImplementedError, TypeError, AttributeError) as error:
-        warnings.warn('{} cannot use the C backend ({}: {}); using Python '
-                      'instead.'.format(name, type(error).__name__, error))
+        _warn_not_recorded(name, error)
         return None
     function = variants[signatures]
     if function is None:

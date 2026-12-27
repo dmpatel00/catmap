@@ -14,6 +14,7 @@ import pytest
 import catmap
 from catmap.solvers import c_backend
 import tutorial_models as tm
+from test_rate_consistency import alkaline_her_with_gas_energies
 
 
 def _solver_modules():
@@ -51,11 +52,12 @@ def side_by_side(monkeypatch, c_library):
         def check_rate_functions(self, fn, jac):
             """Rates and Jacobian at coverages far from the solution."""
             kind = backend._kind(fn)
-            model = backend.get_model(self, kind, len(self._rxn_parameters))
+            groups = backend._input_groups(self, kind)
+            model = backend.get_model(self, kind, groups)
             spread = rng.choice([0, 1, 5, 20])
             x = [mp.mpf(rng.uniform(.1, 3))*mp.mpf(10)**-rng.uniform(0, spread)
                  for _ in range(model.n)]
-            theta, f, J = model.evaluate(backend._input_values(self, kind), x)
+            theta, f, J = model.evaluate(groups, x)
             expected = self.change_x_to_theta(x)
             assert _raw(theta) == _raw(expected)
             assert _raw(f) == _raw(fn(expected))
@@ -114,6 +116,13 @@ def test_same_numbers_as_python(name, attrs, tmp_path, side_by_side):
     if name == 'CO_oxidation_interactions':
         # all pieces of the interaction response function
         assert side_by_side['low'] and side_by_side['high']
+
+
+def test_gas_energies_that_are_rounded(tmp_path, monkeypatch, side_by_side):
+    """Sums of float energies are rounded to double precision, as in Python."""
+    monkeypatch.chdir(tmp_path)
+    alkaline_her_with_gas_energies(tmp_path, solver_backend='c')
+    assert side_by_side['solved'] and not side_by_side['left to Python']
 
 
 def test_exponential_numbers(tmp_path, side_by_side):
