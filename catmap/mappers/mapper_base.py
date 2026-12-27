@@ -92,6 +92,16 @@ class MapperBase(ReactionModelWrapper):
             setattr(self,'_'+out+'_temp',mapp)
 
     def get_output_map(self,descriptor_ranges,resolution,*args,**kwargs):
+        # reuse energies while the map is calculated, see
+        # ScalerBase._last_energies
+        self._energy_cache = {}
+        try:
+            return self._get_output_map(
+                    descriptor_ranges,resolution,*args,**kwargs)
+        finally:
+            self._energy_cache = None
+
+    def _get_output_map(self,descriptor_ranges,resolution,*args,**kwargs):
         self.solver.compile()
         self._output_variables = [v for v in self.output_variables]
         if True in [v in self._solver_output for v in self.output_variables]:

@@ -43,6 +43,12 @@ on first use; if the headers are not found, point `CFLAGS` and `LDFLAGS`
 to them. If it cannot be compiled CatMAP warns and uses the Python
 solver.
 
+Models can also be run from the command line, in the folder of the setup
+file:
+
+    catmap run model.mkm
+    catmap run model.mkm --backend c
+
 Check the installation with:
 
     python -c "import catmap; print(catmap.__version__)"

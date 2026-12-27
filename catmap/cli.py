@@ -11,6 +11,12 @@ usage['graphviz'] = """catmap graphviz <mkm-file>
     Create graphical representation of reaction mechanism in *.mkm file
 """
 
+usage['run'] = """catmap run <mkm-file> [--backend python|c]
+    Solve the model in a *.mkm file and save the results, like
+    ReactionModel(setup_file=<mkm-file>).run(). Run it in the folder of
+    the model if the file refers to others, such as the energies.
+"""
+
 
 def get_options(args=None, get_parser=False):
     import optparse
@@ -23,6 +29,10 @@ def get_options(args=None, get_parser=False):
         + '|'.join(sorted(usage.keys()))
         + ') [options]',
         version=catmap.__version__)
+    parser.add_option(
+        '--backend', choices=['python', 'c'],
+        help='for run: solver backend, instead of the solver_backend of the '
+             'mkm file (c is faster and needs a C compiler and MPFR)')
 
     if args is not None:
         options, args = parser.parse_args(args.split())
@@ -70,7 +80,17 @@ def main(args=None):
     if not args[0] in usage.keys():
         args[0] = match_keys(args[0], usage, parser)
 
-    elif args[0] == 'import':
+    if args[0] == 'run':
+        if len(args) != 2:
+            parser.error('one mkm filename expected.')
+        if not os.path.isfile(args[1]):
+            parser.error('file "%s" not found.' % args[1])
+        return run(args[1], options.backend)
+
+    if options.backend:
+        parser.error('--backend is only for run.')
+
+    if args[0] == 'import':
         if len(args) < 2:
             parser.error('mkm filename expected.')
 
@@ -94,7 +114,26 @@ def main(args=None):
         graph.render(seed)
 
 
+def run(mkm_file, backend=None):
+    """Solve the model in mkm_file. Returns the exit code: 1 if no point
+    was solved."""
+    import time
+    from catmap import ReactionModel
 
+    start = time.time()
+    model = ReactionModel(setup_file=mkm_file)
+    if backend:
+        model.solver_backend = backend
+    if model.solver_backend == 'c' and not model.use_numbers_solver:
+        print('Note: the C backend is not used because use_numbers_solver '
+              'is off.')
+    model.run()
+    solved = len(model.coverage_map or [])
+    log_file = getattr(model, 'log_file',
+                       os.path.splitext(mkm_file)[0] + '.log')
+    print('Saved %d points in %.1f s. Log: %s, data: %s' % (
+        solved, time.time() - start, log_file, model.data_file))
+    return 0 if solved else 1
 
 
 def sh(banner):

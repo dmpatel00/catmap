@@ -8,9 +8,12 @@ recorded list is then replayed by a small C library, numbers_solver.c, which
 also does the Newton iterations. It uses MPFR, which rounds like mpmath, so
 the results are the same to the last digit.
 
-Some inputs, such as the energies, are Python floats, and what Python
-computes from floats alone is rounded to 53 bits. The recording keeps track
-of that ("kind").
+The same is done for the functions that are called outside the Newton
+iterations (rate constants, elementary rates and the steady-state function),
+see call().
+
+Some inputs of those are Python floats, and what Python computes from floats
+alone is rounded to 53 bits. The recording keeps track of that ("kind").
 
 The library is the same for all models. It is compiled on first use with the
 C compiler (``CC``, default ``cc``) and kept in ``$CATMAP_CACHE_DIR``
@@ -541,7 +544,11 @@ def build_library():
     lib.cm_solve.argtypes = [p, s, s, s, i, pi, pi]
     lib.cm_fj.restype = p
     lib.cm_fj.argtypes = [p, s, s]
-    for free in (lib.cm_free, lib.cm_free_text):
+    lib.cm_function_new.restype = p
+    lib.cm_function_new.argtypes = [i, pi, i, i, i, s, i, pi, pi, i]
+    lib.cm_function_call.restype = s
+    lib.cm_function_call.argtypes = [p, s]
+    for free in (lib.cm_free, lib.cm_free_text, lib.cm_function_free):
         free.restype = None
         free.argtypes = [p]
     return lib
@@ -739,3 +746,76 @@ def solve_numbers(solver, rxn_parameters, steady_state_fn, c0):
         raise ValueError('Out of iterations (resid=' + str(float(resid)) + ')')
     solver.log('rootfinding_cancel', n_iter=n_iter, resid=float(resid))
     raise ValueError('Solver cancellation. (resid=' + str(float(resid)) + ')')
+
+
+# --- Single functions -----------------------------------------------------------
+
+class CFunction:
+    """One of the generated functions, loaded in the C library.
+
+    inputs: lists of numbers; only their signatures matter."""
+
+    def __init__(self, solver, name, signatures, lib):
+        tape = Tape()
+        args, positions = _inputs(tape, signatures)
+        function = _symbolic(tape, solver._function_strings[name])
+        if name in ('rate_constants', 'interacting_mean_field_steady_state'):
+            args[-1] = args[-1][0]  # temperature
+            args += _energy_args(tape, solver)
+        else:
+            args += [mp.mpf, _Matrix]
+        results = function(*args)
+        if name == 'rate_constants':
+            results = results[0] + results[1]
+        results = [tape.ref(v) for v in results]
+        used = _needed_for(tape.nodes, results)
+        inputs = [i for i in range(len(positions)) if i in used]
+        self.positions = [positions[i] for i in inputs]
+        constants, ops, _, registers, _, bits = assemble(tape, inputs, results)
+        self.lib = lib
+        self.pointer = lib.cm_function_new(
+            mp.mp.prec, _ints(bits), len(bits), len(inputs), len(constants),
+            _encode([mp.mp.make_mpf(c) for c in constants]), len(results),
+            _ints(registers), _ints([v for ins in ops for v in ins]), len(ops))
+        weakref.finalize(self, lib.cm_function_free, self.pointer)
+
+    def __call__(self, *inputs):
+        """The results as mpf numbers, or None if one is not finite."""
+        text = self.lib.cm_function_call(
+            self.pointer, _encode([inputs[g][i] for g, i in self.positions]))
+        return None if text is None else _decode(text.decode())
+
+
+def call(solver, name, *inputs):
+    """Result of the generated function name as a list of mpf numbers, equal to
+    that of the Python function. Returns None if Python has to be used.
+
+    inputs are the arguments up to the temperature (as a list) or the
+    pressures. rate_constants returns the forward and reverse constants."""
+    if (solver.solver_backend != 'c' or not solver.use_numbers_solver
+            or not _usable(solver)):
+        return None
+    lib = library()
+    if lib is None:
+        return None
+    cache = solver.__dict__.setdefault('_c_functions', {})
+    variants = cache.setdefault(
+        (name, mp.mp.prec, solver.interaction_response_function,
+         solver._function_strings[name]), {})
+    try:
+        signatures = tuple(tuple(map(_signature, group)) for group in inputs)
+        if signatures not in variants:
+            if len(variants) >= MAX_VARIANTS:
+                return None
+            variants[signatures] = None  # stays if this fails
+            variants[signatures] = CFunction(solver, name, signatures, lib)
+    except (NotImplementedError, TypeError, AttributeError) as error:
+        _warn_not_recorded(name, error)
+        return None
+    function = variants[signatures]
+    if function is None:
+        return None
+    try:
+        return function(*inputs)
+    except OverflowError:  # an input is infinite or not a number
+        return None

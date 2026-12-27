@@ -257,3 +257,27 @@ void cm_free(ctx *c) {
   free(c->fidx); free(c->jidx); free(c->site); free(c->tres); free(c->tjac);
   free(c->ptr); free(c->buf); free(c);
 }
+
+/* A single recorded function: inputs -> results, without the Newton solver */
+typedef struct { int nw, nin, nout, nt; mpfr_t *w; int *idx; instr *t; char *buf; } function;
+
+function *cm_function_new(int prec, const int *bits, int nw, int nin, int nconst, const char *consts,
+                          int nout, int *idx, instr *t, int nt) {
+  function *c = calloc(1, sizeof *c);
+  c->nw = nw; c->nin = nin; c->nout = nout; c->nt = nt;
+  c->w = registers(nw, bits); rd(c->w + nin, nconst, consts);
+  DUP(idx, idx, nout, int); DUP(t, t, nt, instr);
+  c->buf = malloc((size_t)(nout + 1) * (prec / 4 + 64));
+  return c;
+}
+/* the results as text, or NULL if one is infinite or not a number, or the range was exceeded */
+const char *cm_function_call(function *c, const char *in) {
+  char *p = c->buf; *p = 0;
+  mpfr_clear_flags(); rd(c->w, c->nin, in); run_tape(c->t, c->nt, c->w);
+  if (out_of_range()) return NULL;
+  for (int v = 0; v < c->nout; v++) if (!mpfr_number_p(c->w[c->idx[v]])) return NULL;
+  mpz_t z; mpz_init(z);
+  for (int v = 0; v < c->nout; v++) p = put(p, c->w[c->idx[v]], z);
+  mpz_clear(z); return c->buf;
+}
+void cm_function_free(function *c) { unarr(c->w, c->nw); free(c->idx); free(c->t); free(c->buf); free(c); }
