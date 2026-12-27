@@ -1237,19 +1237,24 @@ class ReactionModel:
         n = precision
         if not hasattr(self,'_dict_maps'):
             self._dict_maps = {}
-        if id(mapp) not in self._dict_maps:
-            self._dict_maps[id(mapp)] = {}
-            for pt,cvg in mapp:
-                pt = tuple([round(v,n) for v in pt])
-                self._dict_maps[id(mapp)][pt] = cvg
+        # Cache per map: (map object, number of entries indexed, dict).
+        # Maps only grow by appending, so on a miss only the entries added
+        # since the last lookup are indexed (rebuilding the whole dict on
+        # every miss made filling an N-point map cost O(N^2)). The map
+        # object is kept so that a new list reusing a freed id() is not
+        # mistaken for it.
+        key = (id(mapp), n)
+        cached = self._dict_maps.get(key)
+        if cached is None or cached[0] is not mapp or cached[1] > len(mapp):
+            cached = [mapp, 0, {}]
+            self._dict_maps[key] = cached
+        lookup = cached[2]
         newpt = tuple([round(v,n) for v in point])
-        try:
-            return self._dict_maps[id(mapp)][newpt]
-        except KeyError:
-            for pt,cvg in mapp:
-                pt = tuple([round(v,n) for v in pt])
-                self._dict_maps[id(mapp)][pt] = cvg
-        return self._dict_maps[id(mapp)].get(newpt,None)
+        if newpt not in lookup and cached[1] < len(mapp):
+            for pt,cvg in mapp[cached[1]:]:
+                lookup[tuple([round(v,n) for v in pt])] = cvg
+            cached[1] = len(mapp)
+        return lookup.get(newpt,None)
 
     def nearest_mapped_point(self,mapp,point):
         """Get the point in the map nearest to the point supplied"""

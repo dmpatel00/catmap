@@ -306,6 +306,81 @@ class ODESolver:
             dtheta_dt = self.f(theta_t)
             yield (self.t, theta_t, dtheta_dt)
 
+def matmul_lists(A, B):
+    """Product of two matrices given as nested lists of mpf.
+
+    Same result as mpmath's ``matrix.__mul__``: each entry is one
+    ``mp.fdot`` over the pairs of nonzero factors (mpmath matrices only
+    store nonzero entries). Working on lists avoids the per-element
+    ``matrix.__getitem__``/``__setitem__`` overhead, which dominates for
+    the small matrices of a microkinetic model.
+    """
+    fdot = mp.fdot
+    columns = list(zip(*B))
+    return [[fdot([(a, b) for a, b in zip(row, col) if a and b])
+             for col in columns] for row in A]
+
+
+def lu_solve_lists(A, b):
+    """Solve A x = b for a square A given as nested lists of mpf.
+
+    A transcription of mpmath's ``lu_solve`` (LU_decomp, L_solve, U_solve)
+    on lists, with the same pivoting, operation order, singularity test
+    and 10 extra bits of working precision, so it gives the same x and
+    raises ZeroDivisionError in the same cases; it only avoids the
+    overhead of mpmath matrix indexing. Returns x as a list.
+    """
+    n = len(A)
+    with mp.extraprec(10):
+        A = [list(row) for row in A]
+        b = list(b)
+        fsum = mp.fsum
+        # tolerance: 1-norm (largest absolute column sum) times eps
+        norm1 = max((fsum((A[i][j] for i in range(n)), absolute=1)
+                     for j in range(n)), default=0)
+        tol = abs(norm1 * mp.eps)
+        p = [None]*(n - 1)
+        for j in range(n - 1):
+            # pivot: largest |A[k][j]| relative to the row sum
+            biggest = 0
+            for k in range(j, n):
+                s = fsum([abs(A[k][l]) for l in range(j, n)])
+                if abs(s) <= tol:
+                    raise ZeroDivisionError('matrix is numerically singular')
+                current = 1/s * abs(A[k][j])
+                if current > biggest:
+                    biggest = current
+                    p[j] = k
+            if p[j] is None:
+                raise ZeroDivisionError('matrix is numerically singular')
+            A[j], A[p[j]] = A[p[j]], A[j]
+            Aj = A[j]
+            pivot = Aj[j]
+            if abs(pivot) <= tol:
+                raise ZeroDivisionError('matrix is numerically singular')
+            for i in range(j + 1, n):
+                Ai = A[i]
+                factor = Ai[j] / pivot
+                Ai[j] = factor
+                for k in range(j + 1, n):
+                    Ai[k] = Ai[k] - factor*Aj[k]
+        if p and abs(A[n - 1][n - 1]) <= tol:
+            raise ZeroDivisionError('matrix is numerically singular')
+        # forward substitution (L has a unit diagonal)
+        for k in range(len(p)):
+            b[k], b[p[k]] = b[p[k]], b[k]
+        for i in range(1, n):
+            for j in range(i):
+                b[i] = b[i] - A[i][j]*b[j]
+        # back substitution
+        x = b
+        for i in range(n - 1, -1, -1):
+            for j in range(i + 1, n):
+                x[i] = x[i] - A[i][j]*x[j]
+            x[i] = x[i] / A[i][i]
+    return x
+
+
 class NewtonRootNumbers:
     """
     Hacked from MDNewton in mpmath/calculus/optimization.py to
@@ -402,20 +477,27 @@ class NewtonRootNumbers:
         square, regular system whose solution is the minimum-norm step,
         the same as the Moore-Penrose pseudo-inverse step.
         Raises ZeroDivisionError if the system is singular.
+
+        Jx is a matrix or a nested list (rows), fxn and x are vectors; the
+        step is returned as a self._matrix column vector.
         """
-        A = Jx.copy()
-        b = fxn.copy()
+        if hasattr(Jx, 'tolist'):
+            Jx = Jx.tolist()
+        A = [list(row) for row in Jx]
+        b = list(fxn)
+        zero = self._mpfloat(0)
+        one = self._mpfloat(1)
         for group in self.site_groups:
             r = group[-1]
-            for j in range(A.cols):
-                A[r, j] = self._mpfloat(0)
+            row = [zero]*len(A[r])
             for j in group:
                 if self.numbers_type == 'exponential':
-                    A[r, j] = self._mpfloat(1)
+                    row[j] = one
                 else:
-                    A[r, j] = x[j]
-            b[r] = self._mpfloat(0)
-        return self._math.lu_solve(A, b)
+                    row[j] = x[j]
+            A[r] = row
+            b[r] = zero
+        return self._matrix(lu_solve_lists(A, b))
 
 
     def J_numerical(self, theta):
@@ -560,8 +642,14 @@ class NewtonRootNumbers:
             assert dtheta_dx.cols == Jtheta.cols, "Jacobian and dtheta_dx have different number of columns"
 
             # Find Jx by taking the dot product of J(theta)
-            # and dtheta/dx
-            Jx =  Jtheta * dtheta_dx
+            # and dtheta/dx (on nested lists: same numbers as the mpmath
+            # matrix product, without its indexing overhead). The mpmath
+            # matrix is only built where it is needed.
+            Jx_rows = matmul_lists(Jtheta.tolist(), dtheta_dx.tolist())
+            if self.DEBUG or self.fix_x_star:
+                Jx = self._matrix(Jx_rows)
+            else:
+                Jx = None
 
             if self.check_jacobian:
                 # Find the numerical equivalent of Jx
@@ -617,10 +705,12 @@ class NewtonRootNumbers:
                 s = None
                 if self.site_groups is not None:
                     try:
-                        s = self.gauge_fixed_step(Jx, fxn, x0)
+                        s = self.gauge_fixed_step(Jx_rows, fxn, x0)
                     except ZeroDivisionError:
                         s = None
                 if s is None:
+                    if Jx is None:
+                        Jx = self._matrix(Jx_rows)
                     Jx_plus = self.moore_penrose_inverse(M=Jx, rcond=self.rcond)
                     s = Jx_plus * fxn
 

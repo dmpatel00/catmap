@@ -125,21 +125,28 @@ class ExponentialNumbersToTheta(BaseNumbersSolver):
         )
         totals = site_totals(
             [s for s in site_names if s != "g"], species_definitions)
-        dtheta_dx_matrix = math_obj.matrix(len(coverages), len(coverages))
-        for i in range(dtheta_dx_matrix.rows):
-            for k in range(dtheta_dx_matrix.cols):
+        # Only species on the same site couple; each entry is computed with
+        # the same operations as the dense loop it replaces (0 + diagonal
+        # term - off-diagonal term, times the site total) and set once.
+        n = len(coverages)
+        x = x_including_surface
+        members = _site_members(species_index)
+        sum_sq = {site: math_obj.power(sum_exponentials[site], 2)
+                  for site in members}
+        zero = mpfloat(0)
+        dtheta_dx_matrix = math_obj.matrix(n, n)
+        for i in range(n):
+            site = species_index[i]
+            for k in members[site]:
+                value = zero
                 if i == k:
-                    diag_term = math_obj.exp(x_including_surface[i])
-                    diag_term /= sum_exponentials[species_index[i]]
-                    dtheta_dx_matrix[i, k] += diag_term
-                if species_index[i] == species_index[k]:
-                    x_i_plus_x_k = x_including_surface[i] + x_including_surface[k]
-                    offdiag_term = math_obj.exp(x_i_plus_x_k)
-                    offdiag_term /= math_obj.power(
-                        sum_exponentials[species_index[k]], 2
-                    )
-                    dtheta_dx_matrix[i, k] -= offdiag_term
-                dtheta_dx_matrix[i, k] *= totals[species_index[i]]
+                    diag_term = math_obj.exp(x[i])
+                    diag_term /= sum_exponentials[site]
+                    value = value + diag_term
+                offdiag_term = math_obj.exp(x[i] + x[k])
+                offdiag_term /= sum_sq[site]
+                value = value - offdiag_term
+                dtheta_dx_matrix[i, k] = value * totals[site]
         return dtheta_dx_matrix
 
 
@@ -249,21 +256,41 @@ class SquaredNumbersToTheta(BaseNumbersSolver):
         )
         totals = site_totals(
             [s for s in site_names if s != "g"], species_definitions)
-        dtheta_dx_matrix = math_obj.matrix(len(coverages), len(coverages))
-        for i in range(dtheta_dx_matrix.rows):
-            for k in range(dtheta_dx_matrix.cols):
+        # Only species on the same site couple; each entry is computed with
+        # the same operations as the dense loop it replaces (0 + diagonal
+        # term - off-diagonal term, times the site total) and set once.
+        # Powers and the constant 2 are computed once instead of per entry.
+        n = len(coverages)
+        x = x_including_surface
+        members = _site_members(species_index)
+        two = mpfloat("2.0")
+        x_sq = [math_obj.power(xi, 2) for xi in x]
+        sum_sq = {site: math_obj.power(sum_sq_numbers[site], 2)
+                  for site in members}
+        zero = mpfloat(0)
+        dtheta_dx_matrix = math_obj.matrix(n, n)
+        for i in range(n):
+            site = species_index[i]
+            for k in members[site]:
+                value = zero
                 if i == k:
-                    diag_term = mpfloat("2.0") * x_including_surface[i]
-                    diag_term /= sum_sq_numbers[species_index[i]]
-                    dtheta_dx_matrix[i, k] += diag_term
-                if species_index[i] == species_index[k]:
-                    offdiag_term = math_obj.power(x_including_surface[i], 2)
-                    offdiag_term /= math_obj.power(sum_sq_numbers[species_index[k]], 2)
-                    offdiag_term *= mpfloat("2.")
-                    offdiag_term *= x_including_surface[k]
-                    dtheta_dx_matrix[i, k] -= offdiag_term
-                dtheta_dx_matrix[i, k] *= totals[species_index[i]]
+                    diag_term = two * x[i]
+                    diag_term /= sum_sq_numbers[site]
+                    value = value + diag_term
+                offdiag_term = x_sq[i] / sum_sq[site]
+                offdiag_term *= two
+                offdiag_term *= x[k]
+                value = value - offdiag_term
+                dtheta_dx_matrix[i, k] = value * totals[site]
         return dtheta_dx_matrix
+
+
+def _site_members(species_index):
+    """{site index: [indices of the species on that site]}"""
+    members = {}
+    for i, site in enumerate(species_index):
+        members.setdefault(site, []).append(i)
+    return members
 
 
 def site_totals(site_names, species_definitions):

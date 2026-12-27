@@ -38,6 +38,8 @@ dependencies = [
 
 [project.optional-dependencies]
 tests = ["pytest>=7"]
+# mpmath uses gmpy2 automatically when it is installed (about 15-20% faster)
+fast = ["gmpy2"]
 
 [project.urls]
 Homepage = "https://github.com/SUNCAT-Center/catmap"
