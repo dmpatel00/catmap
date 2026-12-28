@@ -195,3 +195,86 @@ def test_docs_page():
     assert "plot_mechanism_graph([2.0, 1.75], annotate='rate')" in page
     assert '--plot-network' in (docs / 'topics' /
                                 'explain_command.rst').read_text()
+
+
+def _places(ax):
+    """{text: position} of the node labels, and the limits of the axes."""
+    return ({t.get_text(): t.get_position() for t in ax.texts
+             if t.get_bbox_patch() is not None
+             and t.get_zorder() == 4},
+            ax.get_xlim(), ax.get_ylim())
+
+
+def _arrow_ends(ax):
+    return [(tuple(p._path_original.vertices[0]),
+             tuple(p._path_original.vertices[-1]))
+            for p in ax.patches if isinstance(p, FancyArrowPatch)]
+
+
+def _reversed(graph, step):
+    """A copy of the graph with one step running the other way."""
+    import copy
+    new = copy.deepcopy(graph)
+    node = new.nodes['step:%d' % step]
+    node.reverse = not node.reverse
+    for e in new.edges:
+        if e.step == step:
+            e.source, e.target = e.target, e.source
+    return new
+
+
+@pytest.mark.parametrize('direction', ['TB', 'LR'])
+def test_layout_from_reversed_step(orr, direction):
+    # reversing a step moves the nodes, unless the layout is fixed; the
+    # arrows of the step then run the other way along the same routes
+    graph = _quiet(ModelExplainer(orr).mechanism_graph, [0.6, 300.0],
+                   hide='pe_g')
+    kw = dict(annotate='both', direction=direction)
+    moved = 0
+    for step in [n.step for n in graph.steps]:
+        other = _reversed(graph, step)
+        assert other._ends() != graph._ends() or other.edges != graph.edges
+        reference = graph.plot(**kw)
+        moved += _places(other.plot(**kw)) != _places(reference)
+        fixed = other.plot(layout_from=graph, **kw)
+        assert _places(fixed) == _places(reference)
+        for e, a, b in zip(graph.edges, _arrow_ends(reference),
+                           _arrow_ends(fixed)):
+            want = a[::-1] if e.step == step else a
+            for p, q in zip(want, b):
+                assert p == pytest.approx(q, abs=0.02)
+        plt.close('all')
+    assert moved
+
+
+def test_layout_from_explainer(refined):
+    explainer = ModelExplainer(refined)
+    points = [2.0, 1.75], [1.0, 1.75]
+    # the rates written next to the steps don't change the positions
+    kw = dict(annotate='both')
+    a, b = [_quiet(explainer.plot_mechanism_graph, p,
+                   layout_from='structure', **kw) for p in points]
+    assert _places(a) == _places(b)
+    assert [t.get_text() for t in a.texts] != [t.get_text() for t in b.texts]
+    # another point: the layout that point has by itself
+    own = _quiet(explainer.plot_mechanism_graph, points[0], **kw)
+    c = _quiet(explainer.plot_mechanism_graph, points[1],
+               layout_from=points[0], **kw)
+    assert _places(c) == _places(own)
+    # one mechanism in its place in the whole network
+    whole = _quiet(explainer.mechanism_graph)
+    full = _places(whole.plot())
+    part = _places(_quiet(explainer.plot_mechanism_graph,
+                          mechanism='terraces', layout_from=whole))
+    assert len(part[0]) < len(full[0])
+    assert all(full[0][k] == v for k, v in part[0].items())
+    assert part[1:] == full[1:]
+
+
+def test_layout_from_errors(refined):
+    explainer = ModelExplainer(refined)
+    with pytest.raises(ValueError, match="'structure'"):
+        _quiet(explainer.plot_mechanism_graph, layout_from='first')
+    part = _quiet(explainer.mechanism_graph, mechanism='terraces')
+    with pytest.raises(ValueError, match='does not contain'):
+        _quiet(explainer.plot_mechanism_graph, layout_from=part)

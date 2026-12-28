@@ -1702,7 +1702,7 @@ class ModelExplainer:
 
     def plot_mechanism_graph(self, descriptors=None, mechanism=None,
                              ax=None, sites=False, hide=(), direction='TB',
-                             annotate=None, **what_if):
+                             annotate=None, layout_from=None, **what_if):
         """Plot the reaction network of ``mechanism_graph`` with matplotlib.
 
         Gases are boxes (consumed at the top, produced at the bottom),
@@ -1718,11 +1718,26 @@ class ModelExplainer:
         :param direction: ``'TB'`` (top to bottom) or ``'LR'``.
         :param annotate: ``'rate'``, ``'barrier'`` or ``'both'`` to write
             the net rate or barriers next to each step.
+        :param layout_from: Where to take the positions from, so that plots
+            at different points line up (by default the layout follows the
+            directions of the steps at the point): ``'structure'`` for the
+            steps as written, the descriptors of another point, or a
+            ``MechanismGraph``.
         :returns: the axes.
         """
+        from .mechanism_graph import MechanismGraph
+        if isinstance(layout_from, str) and layout_from != 'structure':
+            raise ValueError("layout_from is 'structure', a point or a "
+                             "MechanismGraph, got %r" % (layout_from,))
+        if layout_from is not None and \
+                not isinstance(layout_from, MechanismGraph):
+            layout_from = self.mechanism_graph(
+                None if isinstance(layout_from, str) else layout_from,
+                mechanism=mechanism, sites=sites, hide=hide)
         graph = self.mechanism_graph(descriptors, mechanism=mechanism,
                                      sites=sites, hide=hide, **what_if)
-        return graph.plot(ax=ax, direction=direction, annotate=annotate)
+        return graph.plot(ax=ax, direction=direction, annotate=annotate,
+                          layout_from=layout_from)
 
     # ------------------------------------------------------ energy path
     def _has_interactions(self):

@@ -164,6 +164,24 @@ The options are those of ``mechanism_graph`` (``mechanism``, ``sites``,
     to each step. Hidden species are always listed there (``+ H+ + e-``
     for one a step consumes).
 
+``layout_from``
+    Where to take the positions from, to compare points (see below).
+
+The layout follows the net directions of the steps, so the nodes move when
+a step reverses between two points. ``layout_from`` fixes the positions, and
+only the colors, widths and arrow directions change from plot to plot:
+
+.. code:: python
+
+    for point in ([2.0, 1.75], [1.0, 1.75]):
+        ax = explainer.plot_mechanism_graph(point, layout_from='structure')
+
+``'structure'`` uses the steps as they are written in the model. The
+descriptors of another point use the layout of that point, and a
+``MechanismGraph`` can be passed as well: with the graph of the whole
+network, each mechanism is drawn in its place in the network. The colorbars
+still cover the values of each plot, so compare colors using their ticks.
+
 ``MechanismGraph.plot(ax=None, **options)`` draws a graph you already
 have; it also takes ``rate_cmap``, ``coverage_cmap``, ``colorbars``,
 ``title`` and ``fontsize``.

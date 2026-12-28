@@ -286,7 +286,8 @@ def _log_range(values, floor, top=None):
 
 def plot_mechanism_graph(graph, ax=None, direction='TB', annotate=None,
                          rate_cmap='OrRd', coverage_cmap='Blues',
-                         colorbars=True, title=True, fontsize=None):
+                         colorbars=True, title=True, fontsize=None,
+                         layout_from=None):
     """Draw a ``MechanismGraph`` with matplotlib.
 
     :param graph: ``MechanismGraph`` (e.g. ``explainer.mechanism_graph``).
@@ -300,6 +301,14 @@ def plot_mechanism_graph(graph, ax=None, direction='TB', annotate=None,
     :param colorbars: draw the colorbars (with values).
     :param title: a title with the point (or a string).
     :param fontsize: font size of the labels (default: matplotlib's).
+    :param layout_from: another ``MechanismGraph`` to take the positions
+        from (default: the graph itself). The layout follows the directions
+        of the steps, so it changes where a step reverses; graphs of the
+        same model drawn with one ``layout_from`` (and the same
+        ``annotate``, ``direction`` and ``fontsize``) have every node in
+        the same place. It must contain the nodes and edges of the graph,
+        in either direction, and can contain more (e.g. the whole network
+        for a graph of one mechanism).
     :returns: the axes.
     """
     import matplotlib
@@ -313,37 +322,44 @@ def plot_mechanism_graph(graph, ax=None, direction='TB', annotate=None,
         raise ValueError("annotate is None, 'rate', 'barrier' or 'both', "
                          "got %r" % (annotate,))
     values = graph.has_values
-    nodes = list(graph.nodes)
+    layout = graph if layout_from is None else layout_from
+    _check_layout_from(graph, layout)
+    nodes = list(layout.nodes)
     fs = fontsize or matplotlib.rcParams['font.size']
     # layout units are about an inch at 10 pt: a character of a label is
     # ~0.075 in wide, plus the padding of its box
     em = fs / 10.0
     # extent of each node across its layer (width for 'TB', height for
     # 'LR'), and where it is drawn in its slot: a step's notes sit to its
-    # right ('TB') or below it ('LR'), so the step moves to the other side
-    widths, notes, shift = {}, {}, {}
+    # right ('TB') or below it ('LR'), so the step moves to the other side.
+    # The room for the notes does not depend on their values, so that the
+    # positions are the same at every point
+    widths, shift = {}, {}
     text_w = {n.id: (0.08 * text_length(n.tex or n.label) + 0.3) * em
-              for n in graph.nodes.values()}
-    for n in graph.nodes.values():
+              for n in layout.nodes.values()}
+    note_lines = 0
+    for n in layout.nodes.values():
         shift[n.id] = 0.0
         if n.kind == 'step':
-            notes[n.id] = _step_notes(graph, n, annotate)
+            room = _note_room(layout, n, annotate if values else None)
+            note_lines = max(note_lines, len(room))
             if direction == 'TB':
                 note = max([0.0] + [0.058 * text_length(t) + 0.12
-                                    for t in notes[n.id]]) * em
+                                    for t in room]) * em
             else:
-                note = 0.15 * len(notes[n.id]) * em
+                note = 0.15 * len(room) * em
             widths[n.id] = 0.3 * em + note
             shift[n.id] = -note / 2
         else:
             widths[n.id] = text_w[n.id] if direction == 'TB' else 0.32 * em
-    sources, sinks = graph._ends()
-    edges = [(e.source, e.target) for e in graph.edges]
+    notes = {n.id: _step_notes(graph, n, annotate) for n in graph.steps}
+    sources, sinks = layout._ends()
+    edges = [(e.source, e.target) for e in layout.edges]
     if direction == 'TB':
         gap = 0.72 * em
     else:
-        gap = max(text_w[n.id] for n in graph.species) * 0.5 + 0.65 * em \
-            if graph.species else 1.0
+        gap = max(text_w[n.id] for n in layout.species) * 0.5 + 0.65 * em \
+            if layout.species else 1.0
     slots, routes = layered_layout(nodes, edges, widths, sources=sources,
                                    sinks=sinks, layer_gap=gap,
                                    node_gap=0.3 * em)
@@ -363,7 +379,7 @@ def plot_mechanism_graph(graph, ax=None, direction='TB', annotate=None,
     else:
         margin_x = max(text_w.values()) * 0.6
         span_y = max(ys) - min(ys) + 0.6 * em + \
-            0.15 * max([len(v) for v in notes.values()] or [0]) * em
+            0.15 * note_lines * em
     span_x = max(xs) - min(xs) + 2 * margin_x
 
     # color scales
@@ -473,9 +489,11 @@ def plot_mechanism_graph(graph, ax=None, direction='TB', annotate=None,
         from matplotlib.path import Path
         for e in graph.edges:
             step = graph.nodes['step:%d' % e.step]
-            points = [xy(pos[e.source])] + [xy(p) for p in
-                                            routes[(e.source, e.target)]] \
-                + [xy(pos[e.target])]
+            route = routes.get((e.source, e.target))
+            if route is None:   # the step is reversed in the layout
+                route = routes[(e.target, e.source)][::-1]
+            points = [xy(p) for p in
+                      [pos[e.source]] + route + [pos[e.target]]]
             verts, codes = _smooth(points)
             path = _clip(Path(verts, codes), boxes[e.source],
                          boxes[e.target])
@@ -546,6 +564,34 @@ def _step_notes(graph, n, annotate):
         lines.append(r'G$_{a}$ %.2f / %.2f eV'
                      % (n.data['G_af'], n.data['G_ar']))
     return lines + _hidden_text(graph, n)
+
+
+def _note_room(graph, n, annotate):
+    """Lines as long as any that ``_step_notes`` can write next to a step,
+    whatever its rate, barriers and direction."""
+    lines = []
+    if annotate in ('rate', 'both'):
+        lines.append(r'8.8$\times$10$^{-88}$ s$^{-1}$')
+    if annotate in ('barrier', 'both'):
+        lines.append(r'G$_{a}$ 8.88 / 8.88 eV')
+    # '+ ' and the arrow swap when the step reverses; the arrow is longer
+    return lines + [t.replace('+ ', r'$\rightarrow$ ', 1)
+                    if t.startswith('+ ') else t
+                    for t in _hidden_text(graph, n)]
+
+
+def _check_layout_from(graph, layout):
+    """ValueError unless ``layout`` has every node and edge of ``graph``."""
+    missing = [n.label for k, n in graph.nodes.items()
+               if k not in layout.nodes]
+    if not missing:
+        linked = {frozenset((e.source, e.target)) for e in layout.edges}
+        missing = ['%s - %s' % (e.source, e.target) for e in graph.edges
+                   if frozenset((e.source, e.target)) not in linked]
+    if missing:
+        raise ValueError('layout_from does not contain %s; build it from the '
+                         'same model with the same sites and hide options'
+                         % ', '.join(missing))
 
 
 def _hidden_text(graph, node):
