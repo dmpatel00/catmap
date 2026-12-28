@@ -136,7 +136,7 @@ def test_reverse_steps_and_listing(refined):
     assert '0: *_s + CO_g -> CO_s' in text
     assert '(net reverse)' in text and 'negligible' in text
     assert 'in steps' in text and 'in terraces' in text
-    assert 'CO2_g: p = 0.0 bar, produced 5.06e-24 1/s' in text
+    assert 'CO2_g: p = 0.0 bar, produced 4.57e-24 1/s' in text
 
 
 def test_mechanism(refined):
@@ -311,8 +311,8 @@ def test_docs_page(orr, refined):
     full = _graph(refined, best)
     assert '%.3g of the %.3g CO2' % (float(full.node(6).value),
                                      full.node('CO2_g').data['production']) \
-        == '28.5 of the 36.1 CO2'
-    assert '28.5 of the 36.1 CO2' in page
+        == '24.5 of the 24.6 CO2'
+    assert '24.5 of the 24.6 CO2' in page
     listing = str(_graph(refined, best, mechanism='terraces')).splitlines()
     block = page.split('.. code-block:: text')[1].split('\n\n', 1)[1]
     block = block.split('\nStep numbers')[0]

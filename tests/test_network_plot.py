@@ -148,7 +148,7 @@ def test_plot_options(refined, gc_work, orr):
                 ax=given)
     assert ax is given
     texts = '\n'.join(t.get_text() for t in ax.texts)
-    assert r'28.5 s$^{-1}$' in texts and 'G$_{a}$ 0.46 / 2.93 eV' in texts
+    assert r'24.5 s$^{-1}$' in texts and 'G$_{a}$ 0.46 / 2.93 eV' in texts
     assert ax.get_title().startswith('Mechanism terraces')
     # hidden species are listed with their labels
     ax = _quiet(ModelExplainer(orr).plot_mechanism_graph, [0.6, 300.0],

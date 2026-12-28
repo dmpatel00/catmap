@@ -13,7 +13,7 @@ the steps connect and, at a descriptor point, which way the material flows.
 
    CO oxidation on steps (``_s``) and terraces (``_t``) from
    ``tutorials/3-refining_microkinetic_model``, at the point where it makes
-   CO2 fastest. The terraces make 28.5 of the 36.1 CO2 per second; CO and
+   CO2 fastest. The terraces make 24.5 of the 24.6 CO2 per second; CO and
    O move from the steps to the terraces through steps 7 and 8.
 
 At a point the graph carries the steady state:
@@ -82,13 +82,13 @@ mechanism='terraces'))`` gives:
 
     Steps
       3: *_t + CO_g -> CO_t  (x 2)
-          r = 28.0 1/s, G_af = 0.253 eV, G_ar = 0.000 eV, near equilibrium
+          r = 24.5 1/s, G_af = 0.253 eV, G_ar = 0.000 eV, near equilibrium
       4: *_t + O2_g -> O2_t
-          r = 13.6 1/s, G_af = 0.338 eV, G_ar = 0.000 eV, near equilibrium
+          r = 12.3 1/s, G_af = 0.338 eV, G_ar = 0.000 eV, near equilibrium
       5: *_t + O2_t <-> O-O_t + *_t -> O_t + O_t
-          r = 13.6 1/s, G_af = 0.793 eV, G_ar = 1.578 eV
+          r = 12.3 1/s, G_af = 0.793 eV, G_ar = 1.578 eV
       6: CO_t + O_t <-> O-CO_t + *_t -> CO2_g + *_t + *_t  (x 2)
-          r = 28.5 1/s, G_af = 0.458 eV, G_ar = 2.930 eV
+          r = 24.5 1/s, G_af = 0.458 eV, G_ar = 2.930 eV
 
 Step numbers in the graph are 0-based, as in ``explain_rates`` and the
 rate graph; the numbers in ``rxn_mechanisms`` are 1-based.
