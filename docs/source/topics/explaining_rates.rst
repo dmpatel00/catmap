@@ -123,18 +123,19 @@ reverse rate (net rates are often small differences of large ones). When
 it is not, the line ends with ``-> NOT at steady state`` and the table
 shows dtheta/dt for each adsorbate. This happens for what-if calculations
 that are not re-solved (below), but it can also reveal map points where
-the solver stopped short of its ``tolerance``. For example, at
-O_s = -1.0, CO_s = 1.75 in the tutorial model above:
+the rates are too small for the solver's ``tolerance`` (1e-50 1/s here).
+For example, at O_s = -1.0, CO_s = -0.5 in the tutorial model above:
 
 .. code:: text
 
-    Steady state: max |dtheta/dt| = 5.861e-26 1/s, largest forward/reverse rate 3.276e-21 1/s -> NOT at steady state
+    Steady state: max |dtheta/dt| = 8.516e-51 1/s, largest forward/reverse rate 1.555e-47 1/s -> NOT at steady state
 
 The imbalance there is far larger than the CO2 production rate at that
-point (about 1e-35 1/s), so that rate is not meaningful.
+point (about 1e-55 1/s), so that rate is not meaningful.
 
 The point is solved if it is not already in the model's maps, in the same
-way as ``model.mapper.get_point_output``.
+way as ``model.mapper.get_point_output``, but starting from every solved
+point in turn if the first ``max_initial_guesses`` do not converge.
 If CatMAP cannot solve it, ``explain_rates`` raises a ``ValueError``;
 the points the model solved are listed in ``model.coverage_map``.
 
