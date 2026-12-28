@@ -788,6 +788,23 @@ class ModelExplainer:
                                       or [])
 
     # ----------------------------------------------------------- helpers
+    def _solve_point(self, descriptors):
+        """The mapper's output at a point. A point that was not solved
+        before starts from the ``max_initial_guesses`` best solved points;
+        if none of them converges, all solved points are tried."""
+        model = self.model
+        try:
+            return model.mapper.get_point_output(descriptors)
+        except (ValueError, ZeroDivisionError, ArithmeticError):
+            limit = getattr(model, 'max_initial_guesses', None)
+            if not limit or limit >= len(model.coverage_map or []):
+                raise
+        model.max_initial_guesses = None
+        try:
+            return model.mapper.get_point_output(descriptors)
+        finally:
+            model.max_initial_guesses = limit
+
     def _compiled_source(self, name):
         model = self.model
         if name not in model._function_strings:
@@ -930,7 +947,7 @@ class ModelExplainer:
         base_cov = base_numbers = None
         if coverages is None:
             try:
-                model.mapper.get_point_output(descriptors)
+                self._solve_point(descriptors)
             except (ValueError, ZeroDivisionError, ArithmeticError) as e:
                 raise ValueError(
                     'CatMAP could not solve the steady state at %s (%s). '

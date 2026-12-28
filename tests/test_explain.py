@@ -452,8 +452,8 @@ def test_tof_counts_each_step_once(tmp_path):
     assert any('counts its rate once' in f and '2 x r' in f
                for f in co.flags)
     assert not co2.flags
-    # at [1.0, 2.875] the TOFs are below the solver's residual
-    tiny = _quiet(explainer.explain_tof, [1.0, 2.875])
+    # at [-1.0, 1.75] the TOFs are below the solver's residual
+    tiny = _quiet(explainer.explain_tof, [-1.0, 1.75])
     assert any('not resolve' in f for f in tiny.get('CO2_g').flags)
 
 
@@ -684,6 +684,18 @@ def test_number_format():
     assert _fmt(mpmath.mpf('2.797e6')) == _fmt(2.797e6) == '2.797e+06'
     assert _fmt(mpmath.mpf('1e-400')) == '1.0e-400'
     assert _fmt_param({'a': 1.0, 'b': [2, 0.5]}) == 'a = 1.0, b = [2, 0.5]'
+
+
+def test_point_between_solved_points(co_model):
+    """A point that none of the first max_initial_guesses solved points
+    leads to is solved from the others."""
+    limit = co_model.max_initial_guesses
+    assert limit == 3
+    with pytest.raises(ValueError):
+        _quiet(co_model.mapper.get_point_output, [1.0, 2.0])
+    rates = _quiet(ModelExplainer(co_model).explain_rates, [1.0, 2.0])
+    assert rates.steady_state_residual < 1e-40
+    assert co_model.max_initial_guesses == limit
 
 
 def test_report_numbers_keep_decimals(co_model):
