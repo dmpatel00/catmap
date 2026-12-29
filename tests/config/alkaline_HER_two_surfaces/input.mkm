@@ -1,0 +1,33 @@
+# Alkaline HER on two surfaces for the MultiSurfaceThermodynamicScaler tests.
+# Based on ../alkaline_HER.
+scaler = 'MultiSurfaceThermodynamicScaler'
+
+rxn_expressions = [
+    "H2O_g + ele_g + *_s -> H2O-ele_s -> H_s + OH_g",
+    "H_s + H_s -> H2_g + 2*_s",
+]
+
+surface_names = ['Pt', 'Au']
+descriptor_names = ['surface', 'voltage']
+descriptor_ranges = [[0, 1], [-0.2, -1.0]]
+resolution = [2, 5]
+temperature = 300
+beta = 0.5
+pH = 13
+
+species_definitions = {}
+species_definitions['H2_g'] = {'pressure': 1.0}
+species_definitions['H2O_g'] = {'pressure': 1.0}
+species_definitions['OH_g'] = {'pressure': 1.0}
+species_definitions['ele_g'] = {'pressure': 1.0, 'composition': {}}
+species_definitions['s'] = {'site_names': ['111'], 'total': 1.0}
+
+input_file = 'input.txt'
+gas_thermo_mode = 'frozen_gas'
+adsorbate_thermo_mode = 'frozen_adsorbate'
+electrochemical_thermo_mode = 'simple_electrochemical'
+
+decimal_precision = 200
+tolerance = 1e-50
+max_rootfinding_iterations = 1000
+max_bisections = 5

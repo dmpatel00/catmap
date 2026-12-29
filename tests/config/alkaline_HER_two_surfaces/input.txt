@@ -1,0 +1,7 @@
+surface_name	site_name	species_name	formation_energy	bulk_structure	frequencies	other_parameters	reference
+None	gas	H2O	0.0	None	[]	[]	reference
+None	gas	H2	0.0	None	[]	[]	reference
+Pt	111	H	-0.34	fcc	[]	[]	as in the electrons tutorial
+Pt	111	H2O-ele	0.3	fcc	[]	[]	made up
+Au	111	H	0.25	fcc	[]	[]	made up
+Au	111	H2O-ele	0.6	fcc	[]	[]	made up
