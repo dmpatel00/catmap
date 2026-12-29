@@ -215,7 +215,8 @@ class ThermoCorrections(ReactionModelWrapper):
             #add this to the full dictionary of energies:
             add_dict_in_place(correction_dict, thermo_dict)
             self._record_correction(correction, mode, before, correction_dict,
-                                    thermal_terms=True)
+                                    thermal_terms=True,
+                                    touched=thermo_dict or ())
         if self.pressure_mode:
             before = dict(correction_dict)
             getattr(self,self.pressure_mode+'_pressure')()
@@ -237,11 +238,11 @@ class ThermoCorrections(ReactionModelWrapper):
             thermo_dict = getattr(self,mode)()
             add_dict_in_place(correction_dict, thermo_dict)
             self._record_correction('electrochemical', mode, before,
-                                    correction_dict)
+                                    correction_dict, touched=thermo_dict or ())
         return correction_dict
 
     def _record_correction(self, category, mode, before, after,
-                           replaced=(), thermal_terms=False):
+                           replaced=(), thermal_terms=False, touched=()):
         """Record what one stage of get_thermodynamic_corrections changed.
 
         Appends to self._correction_components a dict with the correction
@@ -251,7 +252,10 @@ class ThermoCorrections(ReactionModelWrapper):
         were set to an absolute value, which supersedes the earlier stages.
         With thermal_terms, the ZPE, enthalpy and entropy the mode stored
         for those species are copied (their conventions differ by mode).
-        Does not change any correction.
+        `touched` lists the species the stage returned a correction for,
+        including those it left unchanged at this point (recorded as the
+        component's 'touched'; used by ModelExplainer.rate_graph). Does
+        not change any correction.
         """
         components = getattr(self, '_correction_components', None)
         if components is None:
@@ -275,7 +279,8 @@ class ThermoCorrections(ReactionModelWrapper):
                                      H=self._enthalpy_dict[sp],
                                      S=self._entropy_dict[sp])
         components.append(dict(category=category, mode=mode,
-                               changes=changes, terms=terms))
+                               changes=changes, terms=terms,
+                               touched=sorted(set(touched) | set(changes))))
 
     def pH_shift(self):
         """Free-energy shift per pH unit, kB*T*ln(10) in eV (0.0592 eV at

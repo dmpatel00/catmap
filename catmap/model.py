@@ -206,7 +206,7 @@ class ReactionModel:
             def Axb_solver(A, b):
                 try:
                     return np.linalg.solve(A, b.T)
-                except np.linalg.linalg.LinAlgError:
+                except np.linalg.LinAlgError:
                     raise ZeroDivisionError
 
             self._Axb_solver = Axb_solver
