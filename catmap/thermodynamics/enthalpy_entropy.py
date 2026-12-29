@@ -195,6 +195,9 @@ class ThermoCorrections(ReactionModelWrapper):
         self._correction_dict = correction_dict
         self._current_state = current_state
         self._frequency_dict = frequency_dict
+        # record of what each stage contributed (see _record_correction);
+        # read by catmap.analyze.ModelExplainer.explain_corrections
+        self._correction_components = []
 
         self.kBT = self._kB*self.temperature
 
@@ -206,12 +209,18 @@ class ThermoCorrections(ReactionModelWrapper):
                 #because we need these (importantly adds free energy corrs
                 #to H2 which need to be considered in the reversible potential
                 continue
+            before = dict(correction_dict)
             #current dictionary that is outputted by the respective method:
             thermo_dict = getattr(self,mode)()
             #add this to the full dictionary of energies:
             add_dict_in_place(correction_dict, thermo_dict)
+            self._record_correction(correction, mode, before, correction_dict,
+                                    thermal_terms=True)
         if self.pressure_mode:
+            before = dict(correction_dict)
             getattr(self,self.pressure_mode+'_pressure')()
+            self._record_correction('pressure', self.pressure_mode+'_pressure',
+                                    before, correction_dict)
 
         #if hasattr(self,'equilibrated') and self.equilibrated:
         #    self.set_equilibrated()
@@ -224,9 +233,49 @@ class ThermoCorrections(ReactionModelWrapper):
                 'reversible_kinetics_electrochemical' in self.electrochemical_thermo_mode:
             self._correction_dict=correction_dict
             mode=getattr(self,'electrochemical_thermo_mode')
+            before = dict(correction_dict)
             thermo_dict = getattr(self,mode)()
             add_dict_in_place(correction_dict, thermo_dict)
+            self._record_correction('electrochemical', mode, before,
+                                    correction_dict)
         return correction_dict
+
+    def _record_correction(self, category, mode, before, after,
+                           replaced=(), thermal_terms=False):
+        """Record what one stage of get_thermodynamic_corrections changed.
+
+        Appends to self._correction_components a dict with the correction
+        category ('gas', 'adsorbate', 'electrochemical', 'pressure', ...),
+        the mode (method) name and, per species whose correction changed,
+        the change (delta) and the value afterwards. Species in `replaced`
+        were set to an absolute value, which supersedes the earlier stages.
+        With thermal_terms, the ZPE, enthalpy and entropy the mode stored
+        for those species are copied (their conventions differ by mode).
+        Does not change any correction.
+        """
+        components = getattr(self, '_correction_components', None)
+        if components is None:
+            return
+        changes = {}
+        for sp, value in after.items():
+            old = before.get(sp)
+            try:
+                changed = bool(value != old)
+            except (TypeError, ValueError):   # e.g. array-valued entries
+                changed = True
+            if sp in replaced or old is None or changed:
+                changes[sp] = dict(delta=value - (old or 0.), value=value,
+                                   replaced=sp in replaced)
+        terms = {}
+        if thermal_terms:
+            for sp in changes:
+                if sp in self._zpe_dict and sp in self._enthalpy_dict and \
+                        sp in self._entropy_dict:
+                    terms[sp] = dict(ZPE=self._zpe_dict[sp],
+                                     H=self._enthalpy_dict[sp],
+                                     S=self._entropy_dict[sp])
+        components.append(dict(category=category, mode=mode,
+                               changes=changes, terms=terms))
 
     def pH_shift(self):
         """Free-energy shift per pH unit, kB*T*ln(10) in eV (0.0592 eV at
@@ -278,9 +327,14 @@ class ThermoCorrections(ReactionModelWrapper):
         """
         # computational hydrogen electrode: free energies of the proton and
         # hydroxide species (for SHE including the pH shift)
-        correction_dict.update(self._hydrogen_electrode_energies(include_pH=True))
+        before = dict(correction_dict)
+        che = self._hydrogen_electrode_energies(include_pH=True)
+        correction_dict.update(che)
+        self._record_correction('electrochemical', 'hydrogen_electrode',
+                                before, correction_dict, replaced=set(che))
         # pressure corrections to species in the echem double layer based on kH
         if 'dl' in list(self.species_definitions.keys()):
+            before = dict(correction_dict)
             dl_species = [spec for spec in list(self.species_definitions.keys())
                             if '_dl' in spec and '*' not in spec]
             for spec in dl_species:
@@ -292,6 +346,9 @@ class ThermoCorrections(ReactionModelWrapper):
                 P_corr = np.log(P_gas) * self._kB * self.temperature
                 #correction_dict[spec] = 0.0 #correction_dict[gas_spec] + P_corr
                 correction_dict[spec] = correction_dict[gas_spec] + P_corr
+            self._record_correction('electrochemical', 'double_layer_henry',
+                                    before, correction_dict,
+                                    replaced=set(dl_species))
 
         # Generate energy for fake echem transition states after all other corrections
         if len(self.echem_transition_state_names) > 0:
@@ -300,12 +357,17 @@ class ThermoCorrections(ReactionModelWrapper):
             # free energies. Models using pe_g have neither and need no reset.
             #the concentrations only need to be considered for the free energies
             saved = {}
+            before = dict(correction_dict)
             for sp, G0 in self._hydrogen_electrode_energies(include_pH=False).items():
                 saved[sp] = correction_dict[sp]
                 correction_dict[sp] = G0
             echem_thermo_dict = self.generate_echem_TS_energies()
             add_dict_in_place(correction_dict, echem_thermo_dict)
             correction_dict.update(saved)
+            self._record_correction('electrochemical',
+                                    'generate_echem_TS_energies', before,
+                                    correction_dict,
+                                    replaced=set(echem_thermo_dict))
 
         return correction_dict
 
