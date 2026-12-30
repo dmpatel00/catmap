@@ -292,10 +292,10 @@ variants of each class are listed below. Required attributes are
       production and consumption of every adsorbate agree to a relative
       1e-9, whatever the size of the rates.
    -  rate\_control, selectivity\_control, rxn\_order and
-      apparent\_activation\_energy use automatic differentiation. For the
-      activation energy, only the change of the free energies with
-      temperature is a finite difference, because it comes from the
-      thermodynamics code.
+      apparent\_activation\_energy use automatic differentiation. The
+      activation energy falls back to a finite difference for the change
+      of the free energies with temperature with hindered\_adsorbate,
+      max\_entropy\_per\_mode or approach\_to\_equilibrium pressures.
    -  Where a transition state is exactly level with an end state (for
       example a barrierless step), the rate responds differently to raising
       and to lowering an energy. The degree of rate control is then one of

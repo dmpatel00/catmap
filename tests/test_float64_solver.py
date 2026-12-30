@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 import tutorial_models as tm
+from catmap.dual import Dual
 
 CONFIG = Path(__file__).parent / 'config'
 # Allowed error of central differences to energies in models with transition
@@ -357,3 +358,75 @@ def test_reactant_without_pressure(tmp_path, monkeypatch):
         order = solver.get_rxn_order(p)
     assert results[0] == pytest.approx(results[1], rel=1e-9, abs=1e-12)
     assert order[i] == [0.]*len(order[i])
+
+
+def _activation_energies(model, monkeypatch, automatic):
+    """Activation energies at a point, and how often the thermodynamics code
+    ran with a dual number as temperature."""
+    d, x = model.numbers_map[len(model.numbers_map)//2]
+    p = _at(model, d)
+    model.solver.get_coverage(p, x)
+    scaler = type(model.scaler)
+    original, n_dual = scaler.get_rxn_parameters, []
+
+    def get_rxn_parameters(self, descriptors):
+        if isinstance(self.temperature, Dual):
+            if not automatic:
+                raise TypeError
+            parameters = original(self, descriptors)
+            n_dual.append(1)
+            return parameters
+        return original(self, descriptors)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(scaler, 'get_rxn_parameters', get_rxn_parameters)
+        values = model.solver.get_apparent_activation_energy(p)
+    assert _at(model, d) == p
+    return values, len(n_dual)
+
+
+@pytest.mark.parametrize('gas, adsorbate', [
+    ('ideal_gas', 'harmonic_adsorbate'),
+    ('shomate_gas', 'harmonic_adsorbate'),
+    ('fixed_entropy_gas', 'harmonic_adsorbate'),
+    ('frozen_fixed_entropy_gas', 'frozen_adsorbate'),
+    ('zero_point_gas', 'harmonic_adsorbate'),
+    ('fixed_enthalpy_entropy_gas', 'fixed_enthalpy_entropy_adsorbate')])
+def test_temperature_dependence_of_energies(gas, adsorbate, tmp_path,
+                                            monkeypatch):
+    """dG/dT = -S of the thermodynamics modes, against differences."""
+    _, model = _float64(
+        'CO_oxidation_refined', tmp_path, monkeypatch, attrs=dict(
+            gas_thermo_mode=gas, adsorbate_thermo_mode=adsorbate))
+    if gas == 'fixed_enthalpy_entropy_gas':
+        model.force_recalculation = True
+        for i, species in enumerate(model.species_definitions.values()):
+            species.update(zero_point_energy=0.1, enthalpy=0.02*i,
+                           entropy=0.0002*i)
+    values, n_dual = _activation_energies(model, monkeypatch, True)
+    expected, _ = _activation_energies(model, monkeypatch, False)
+    assert n_dual == 1
+    assert any(expected)
+    assert values == pytest.approx(expected, rel=1e-8)
+
+
+@pytest.mark.parametrize('name', ['CO_oxidation_refined', 'HER'])
+def test_activation_energy_map(name, tmp_path, monkeypatch):
+    """The same values while a map is calculated as afterwards."""
+    spec = dict(tm.MODELS[name])
+    spec['outputs'] = spec['outputs'] + ['apparent_activation_energy']
+    monkeypatch.setitem(tm.MODELS, name, spec)
+    _, model = _float64(name, tmp_path, monkeypatch)
+    numbers = {tuple(d): x for d, x in model.numbers_map}
+    for d, values in model.apparent_activation_energy_map[::5]:
+        p = _at(model, d)
+        model.solver.get_coverage(p, numbers[tuple(d)])
+        assert values == pytest.approx(
+            model.solver.get_apparent_activation_energy(p), rel=1e-9)
+        assert any(values)
+
+
+def test_dual_number_is_not_dropped():
+    with pytest.raises(TypeError):
+        float(Dual(300., np.ones(1)))
+    assert Dual(300., np.ones(1)) != 300.

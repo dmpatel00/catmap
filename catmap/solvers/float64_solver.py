@@ -27,135 +27,13 @@ import numpy as np
 from . import steady_state_solver
 from .steady_state_solver import SteadyStateSolver
 from catmap.data import templates
+from catmap.dual import (Dual, LogNumber, dual_exp, dual_log, dual_sqrt,
+                         value)
 
 # Below this |ln(forward/reverse)| the net rate of a step is not taken from
 # the difference of its forward and reverse rate.
 _NEAR_EQUILIBRIUM = 0.1
 _MIN_LN = -1400.  # ln(theta) used for a guess of theta = 0
-
-
-class Dual:
-    """A number `v` with its derivatives `d` (array) to some inputs."""
-    __slots__ = ('v', 'd')
-    __hash__ = None
-    __array_ufunc__ = None  # numpy numbers leave the arithmetic to this class
-
-    def __init__(self, v, d):
-        self.v = v
-        self.d = d
-
-    def __neg__(self):
-        return Dual(-self.v, -self.d)
-
-    def __pos__(self):
-        return self
-
-    def __abs__(self):
-        return -self if self.v < 0 else self
-
-    def __add__(self, other):
-        if isinstance(other, Dual):
-            return Dual(self.v + other.v, self.d + other.d)
-        return Dual(self.v + other, self.d)
-
-    __radd__ = __add__
-
-    def __sub__(self, other):
-        if isinstance(other, Dual):
-            return Dual(self.v - other.v, self.d - other.d)
-        return Dual(self.v - other, self.d)
-
-    def __rsub__(self, other):
-        return Dual(other - self.v, -self.d)
-
-    def __mul__(self, other):
-        if isinstance(other, Dual):
-            return Dual(self.v*other.v, self.d*other.v + other.d*self.v)
-        if isinstance(other, LogNumber):
-            return NotImplemented
-        return Dual(self.v*other, self.d*other)
-
-    __rmul__ = __mul__
-
-    def __truediv__(self, other):
-        if isinstance(other, Dual):
-            q = self.v/other.v
-            return Dual(q, (self.d - q*other.d)/other.v)
-        return Dual(self.v/other, self.d/other)
-
-    def __rtruediv__(self, other):
-        q = other/self.v
-        return Dual(q, (-q/self.v)*self.d)
-
-    def __pow__(self, n):
-        if isinstance(n, Dual):
-            return dual_exp(n*dual_log(self))
-        if n == 0:
-            return Dual(1., 0.*self.d)
-        return Dual(self.v**n, (n*self.v**(n - 1))*self.d)
-
-    def __rpow__(self, base):
-        return dual_exp(self*math.log(base))
-
-    def __bool__(self):
-        return bool(self.v)
-
-    def __float__(self):
-        return float(self.v)
-
-    def __eq__(self, other):
-        return self.v == value(other)
-
-    def __lt__(self, other):
-        return self.v < value(other)
-
-    def __le__(self, other):
-        return self.v <= value(other)
-
-    def __gt__(self, other):
-        return self.v > value(other)
-
-    def __ge__(self, other):
-        return self.v >= value(other)
-
-
-class LogNumber:
-    """A positive number kept as its logarithm (a float or a Dual)."""
-    __slots__ = ('ln',)
-
-    def __init__(self, ln):
-        self.ln = ln
-
-    def __mul__(self, other):
-        if isinstance(other, LogNumber):
-            return LogNumber(self.ln + other.ln)
-        return LogNumber(self.ln + dual_log(other))
-
-    __rmul__ = __mul__
-
-
-def value(x):
-    return x.v if isinstance(x, Dual) else x
-
-
-def dual_exp(x):
-    if isinstance(x, Dual):
-        e = math.exp(x.v)
-        return Dual(e, e*x.d)
-    return math.exp(x)
-
-
-def dual_log(x):
-    if isinstance(x, Dual):
-        return Dual(math.log(x.v), x.d/x.v)
-    return math.log(x) if x > 0 else -math.inf
-
-
-def dual_sqrt(x):
-    if isinstance(x, Dual):
-        s = math.sqrt(x.v)
-        return Dual(s, x.d/(2*s))
-    return math.sqrt(x)
 
 
 def log_sum(a, weights):
@@ -850,34 +728,44 @@ class Float64Solver(SteadyStateSolver):
 
     def get_apparent_activation_energy(self, rxn_parameters, epsilon=1e-5):
         """Apparent activation energies T^2 d ln|TOF|/dT, in the units of the
-        other solvers.
+        other solvers, by automatic differentiation.
 
-        The derivatives of the rates to the temperature and the energies are
-        automatic. How the free energies (and pressures) themselves change
-        with temperature comes from the thermodynamics code, which only gives
-        values, so those are central differences over T*(1 -+ epsilon)."""
+        The free energies and pressures come from the thermodynamics code,
+        which is run with a dual number as temperature. Where it cannot do
+        that (hindered_adsorbate, max_entropy_per_mode and
+        approach_to_equilibrium), their change with temperature is a central
+        difference over T*(1 -+ epsilon) instead."""
         solution = self._solve(rxn_parameters)
-        T = float(self.temperature)
+        old = self.temperature
+        T = float(old)
         descriptors = list(self._rxm.mapper._descriptors)
 
         def inputs(temperature):
+            """Energies and ln(pressures) at some temperature."""
             self.temperature = temperature
             at = list(descriptors)
             if 'temperature' in self._rxm.descriptor_names:
                 at[self._rxm.descriptor_names.index('temperature')] = \
                     temperature
-            point = self._point(self._rxm.scaler.get_rxn_parameters(at))
-            return [np.array(x) for x in (
-                point.parameters, point.gas_energies, point.site_energies,
-                np.where(np.isfinite(point.ln_p), point.ln_p, 0.))]
+            parameters = self._rxm.scaler.get_rxn_parameters(at)
+            return [[np.ravel(x)[0] for x in xs] for xs in (
+                parameters, self._gas_energies, self._site_energies,
+                [dual_log(p) if value(p) > 0 else 0.
+                 for p in self.gas_pressures])]
 
-        old = self.temperature
         try:
-            high, low = inputs(T*(1 + epsilon)), inputs(T*(1 - epsilon))
+            try:
+                change = [np.array([[x.d[0] if isinstance(x, Dual) else 0.]
+                                    for x in xs])
+                          for xs in inputs(Dual(T, np.ones(1)))]
+            except TypeError:
+                high, low = (
+                    [np.array(xs, float) for xs in inputs(T*(1 + e))]
+                    for e in (epsilon, -epsilon))
+                change = [((h - l)/(2*epsilon*T))[:, None]
+                          for h, l in zip(high, low)]
         finally:
             inputs(old)
-        change = [((h - l)/(2*epsilon*T))[:, None]
-                  for h, l in zip(high, low)]
         with np.errstate(all='ignore'):
             d_tof = solution.tof_derivatives(
                 parameters=change[0], gas_energies=change[1],
