@@ -1288,6 +1288,9 @@ class ReactionModel:
         :param maxval: Replace any values greater than maxval with maxval. None implies no cutoff.
                        Defaults to None.
         :type maxval: float
+
+        Points where a value is NaN (it could not be calculated) are left out
+        of the interpolation of that value.
         """
         desc_rngs = copy(descriptor_ranges)
         pts,datas = list(zip(*list(mapp)))
@@ -1300,8 +1303,12 @@ class ReactionModel:
             xi = np.linspace(x_range[0],x_range[1],resolution[0])
             datas = list(zip(*list(datas)))
             for i,yData in enumerate(datas):
-                yData = np.array(yData)
-                y_sp = catmap.spline(xData[sorted_order],yData[sorted_order],k=1)
+                yData = np.array(yData)[sorted_order].astype(float)
+                known = ~np.isnan(yData)
+                if known.sum() < 2:
+                    maparray[:,i] = np.nan
+                    continue
+                y_sp = catmap.spline(xData[sorted_order][known],yData[known],k=1)
                 yi = y_sp(xi)
                 maparray[:,i] = yi
 
@@ -1313,6 +1320,13 @@ class ReactionModel:
             xi = np.linspace(*x_range+[resolution[0]])
             yi = np.linspace(*y_range+[resolution[1]])
             for i,Zdata in enumerate(datas):
+                known = ~np.isnan(np.array(Zdata,dtype=float))
+                Zdata = [zn for zn,k in zip(Zdata,known) if k]
+                xy = (np.array(xData)[known],np.array(yData)[known])
+                if not known.all() and (len(Zdata) < 3 or np.linalg.matrix_rank(
+                        np.transpose(xy+(np.ones(len(Zdata)),))) < 3):
+                    maparray[:,:,i] = np.nan  # no triangle to interpolate in
+                    continue
                 if minval:
                     Zdata = np.array([max(zn,minval) for zn in Zdata])
                 if maxval:
@@ -1330,12 +1344,12 @@ class ReactionModel:
                     # Interpolate the sign separately and linearly: a cubic
                     # interpolation of values spanning many orders of
                     # magnitude overshoots and flips the sign of small values.
-                    z_sign = np.sign(griddata((xData,yData),np.sign(Zdata),
+                    z_sign = np.sign(griddata(xy,np.sign(Zdata),
                                               (xi[None,:],yi[:,None]),method='linear'))
-                    z_num = griddata((xData,yData),Zdata_log,(xi[None,:],yi[:,None]),method='cubic')
+                    z_num = griddata(xy,Zdata_log,(xi[None,:],yi[:,None]),method='cubic')
                     zi = np.exp(z_num)*z_sign
                 else:
-                    zi = griddata((xData,yData),Zdata,(xi[None,:],yi[:,None]),method='cubic')
+                    zi = griddata(xy,Zdata,(xi[None,:],yi[:,None]),method='cubic')
                 maparray[:,:,i] = zi
         return maparray
 

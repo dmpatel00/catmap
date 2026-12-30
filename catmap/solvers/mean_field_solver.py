@@ -1,6 +1,7 @@
 from .solver_base import *
 from catmap.data import templates
 from copy import copy
+import warnings
 import mpmath as mp
 from catmap.functions import numerical_jacobian
 
@@ -18,7 +19,7 @@ class MeanFieldSolver(SolverBase):
         self._log_strings = {
                             'jacobian_fail':
                             "stagnated or diverging (residual = ${resid})."+\
-                            " Assuming Jacobian is 0.",
+                            " Returning NaN.",
                             }
         # Create a log file of the solver
         self.outer_solver_log = 'outer_solver.log'
@@ -136,6 +137,17 @@ class MeanFieldSolver(SolverBase):
             self._selectivities = selectivities
         return selectivities
 
+    def _failed_control(self,kind,resid,n_parameters):
+        """Report that a solve for the degree of rate or selectivity control
+        failed, and return NaN for all of its values (a zero would mean that
+        the parameter has no effect)."""
+        self.log('jacobian_fail',resid=resid)
+        warnings.warn('Degree of {} control could not be calculated at {} '
+                '(residual = {}). Returning NaN.'.format(kind,
+                    self.print_point(self._descriptors,
+                        self.descriptor_decimal_precision),resid))
+        return [[float('nan')]*n_parameters for g in self.gas_names]
+
     def get_rate_control(self,rxn_parameters):
         """
         return list of degree of rate control for each reaction
@@ -149,10 +161,8 @@ class MeanFieldSolver(SolverBase):
             dRdG = numerical_jacobian(self.get_turnover_frequency,rxn_parameters,self._matrix,eps,diff_idxs=diff_idxs)
         except ValueError as strerror:
             resid = str(strerror).rsplit('=',1)[1]
-            resid = resid.replace(')','')
-            resid.strip()
-            self.log('jacobian_fail',resid=resid)
-            dRdG = np.zeros((len(self.gas_names),len(self.adsorbate_names+self.transition_state_names)))
+            resid = resid.replace(')','').strip()
+            return self._failed_control('rate',resid,len(rxn_parameters))
 
         t0 = self.get_turnover_frequency(rxn_parameters)
         dRdG = -kT*dRdG
@@ -196,10 +206,8 @@ class MeanFieldSolver(SolverBase):
             dSdG = numerical_jacobian(self.get_selectivity,rxn_parameters,self._matrix,eps)
         except ValueError as strerror:
             resid = str(strerror).rsplit('=',1)[1]
-            resid = resid.replace(')','')
-            resid.strip()
-            self.log('jacobian_fail',resid=resid)
-            dSdG = np.zeros((len(self.gas_names),len(self.adsorbate_names+self.transition_state_names)))
+            resid = resid.replace(')','').strip()
+            return self._failed_control('selectivity',resid,len(rxn_parameters))
 
         s0 = self.get_selectivity(rxn_parameters)
         dSdG = -kT*dSdG

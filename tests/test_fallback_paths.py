@@ -3,6 +3,7 @@ import os
 import shutil
 from pathlib import Path
 
+import numpy as np
 import pytest
 from catmap import ReactionModel
 
@@ -37,18 +38,22 @@ def test_rate_control_jacobian_failure(model, monkeypatch):
     solver = model.solver
     monkeypatch.setitem(type(solver).get_rate_control.__globals__,
                         "numerical_jacobian", _failing_jacobian)
-    drc = solver.get_rate_control(_params(model))
+    with pytest.warns(UserWarning, match='rate control'):
+        drc = solver.get_rate_control(_params(model))
     n_params = len(model.adsorbate_names + model.transition_state_names)
-    assert drc == [[0.0] * n_params for _ in model.gas_names]
+    assert np.shape(drc) == (len(model.gas_names), n_params)
+    assert np.isnan(drc).all()
 
 
 def test_selectivity_control_jacobian_failure(model, monkeypatch):
     solver = model.solver
     monkeypatch.setitem(type(solver).get_selectivity_control.__globals__,
                         "numerical_jacobian", _failing_jacobian)
-    dsc = solver.get_selectivity_control(_params(model))
+    with pytest.warns(UserWarning, match='selectivity control'):
+        dsc = solver.get_selectivity_control(_params(model))
     n_params = len(model.adsorbate_names + model.transition_state_names)
-    assert dsc == [[0.0] * n_params for _ in model.gas_names]
+    assert np.shape(dsc) == (len(model.gas_names), n_params)
+    assert np.isnan(dsc).all()
 
 
 def test_rate_constant_memo_depends_on_temperature(model):

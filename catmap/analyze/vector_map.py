@@ -68,13 +68,15 @@ class VectorMap(MapPlot, ReactionModelWrapper):
             include_indices = list(range(0,len(list(cols))))
         if not self.include_empty:
             for i,col in enumerate(cols):
-                if max([abs(c) for c in col]) <= self.threshold:
+                if max([abs(c) for c in col if c == c],default=0) <= self.threshold:
                     if i in include_indices:
                         include_indices.remove(i)
 
         if self.unique_only:
             def filter(val):
                 val = float(val)
+                if val != val:
+                    return None  # NaN is not equal to itself
                 if self.min:
                     val = max(val,self.min)
                 if self.max:

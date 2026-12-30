@@ -362,16 +362,16 @@ class MapPlot:
         maparray = RM.map_to_array(mapp,descriptor_ranges,eff_res,
                 log_interpolate=self.log_scale,minval=minval)
         if self.max is None:
-            self.max = maparray.T[rxn_index].max()
+            self.max = np.nanmax(maparray.T[rxn_index])
         if self.min is None:
-            self.min = maparray.T[rxn_index].min()
+            self.min = np.nanmin(maparray.T[rxn_index])
 
         if dim == 2:
-            if maparray.min() <= self.min:
+            if np.nanmin(maparray) <= self.min:
                 plot_args['extend'] = 'min'
-            if maparray.max() >= self.max:
+            if np.nanmax(maparray) >= self.max:
                 plot_args['extend'] = 'max'
-            if maparray.max() >= self.max and maparray.min() <= self.min:
+            if np.nanmax(maparray) >= self.max and np.nanmin(maparray) <= self.min:
                 plot_args['extend'] = 'both'
             if 'extend' not in plot_args:
                 plot_args['extend'] = 'neither'
@@ -575,10 +575,9 @@ class MapPlot:
                 dat_min = 1e99
                 dat_max = -1e99
                 for col in zip(*datas):
-                    if min(col) < dat_min:
-                        dat_min = min(col)
-                    if max(col) > dat_max:
-                        dat_max = max(col)
+                    col = [c for c in col if c == c]  # leave out NaN
+                    dat_min = min([dat_min] + col)
+                    dat_max = max([dat_max] + col)
                 if self.min is None:
                     self.min = dat_min
                 if self.max is None:
