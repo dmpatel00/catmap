@@ -398,7 +398,8 @@ def interaction_function(coverages,energies,epsilon,F,include_derivatives=True,i
             term_2[k] += 2*f[s][q_k]*df[s][q_k]*eps_theta_theta[s][q_k]
 
     #combine terms with constant energy to give E_diff
-    E_diff = [a+b for a,b in zip(energies,term_1)]
+    #(the derivative of the integral energy E with respect to coverage)
+    E_diff = [a+b+c for a,b,c in zip(energies,term_1,term_2)]
 
     #species listed in the model attribute noninteracting_species keep
     #their zero-coverage energy, and their Jacobian rows/columns are zeroed
