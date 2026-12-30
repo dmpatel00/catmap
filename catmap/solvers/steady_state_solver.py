@@ -16,6 +16,14 @@ import csv
 
 from .numbers_solver import SquaredNumbersToTheta, SteadyStateNumbersSolver, debug_writer
 
+def _memo_key(*groups):
+    """Cache key of the numbers in groups. An mpf and a float of the same value
+    are equal, but sums of floats are rounded to double precision, so results
+    from one must not be used for the other: the key includes the types."""
+    values = tuple(v for group in groups for v in group)
+    return values, tuple(type(v) for v in values)
+
+
 class SteadyStateSolver(MeanFieldSolver, SteadyStateNumbersSolver):
 
     def __init__(self,reaction_model=None):
@@ -62,9 +70,9 @@ class SteadyStateSolver(MeanFieldSolver, SteadyStateNumbersSolver):
                 rxn_parameters[i] = param[0]
         # rate constants also depend on the temperature (kT, prefactors)
         if self.adsorbate_interaction_model not in [None,'ideal']:
-            memo = tuple(rxn_parameters) + tuple(coverages) + tuple(self._gas_energies) + (self.temperature,)
+            memo = _memo_key(rxn_parameters,coverages,self._gas_energies,[self.temperature])
         else:
-            memo = tuple(rxn_parameters) + tuple(self._gas_energies) + (self.temperature,)
+            memo = _memo_key(rxn_parameters,self._gas_energies,[self.temperature])
         if memo in self._rate_constant_memoize:
             kf, kr = self._rate_constant_memoize[memo]
             self._kf = kf
@@ -430,8 +438,8 @@ class SteadyStateSolver(MeanFieldSolver, SteadyStateNumbersSolver):
         for i, param in enumerate(rxn_parameters):
             if isinstance(param, np.ndarray):
                 rxn_parameters[i] = param[0]
-        memo = tuple(rxn_parameters) + tuple(self._gas_energies) + \
-                tuple(self._site_energies) + tuple(coverages) + tuple(self.gas_pressures+[self.temperature])
+        memo = _memo_key(rxn_parameters,self._gas_energies,self._site_energies,
+                coverages,self.gas_pressures,[self.temperature])
         if memo in self._steady_state_memoize:
             return self._steady_state_memoize[memo]
         else:
