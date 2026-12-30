@@ -1323,8 +1323,8 @@ class ReactionModel:
                 known = ~np.isnan(np.array(Zdata,dtype=float))
                 Zdata = [zn for zn,k in zip(Zdata,known) if k]
                 xy = (np.array(xData)[known],np.array(yData)[known])
-                if not known.all() and np.linalg.matrix_rank(
-                        np.transpose(xy+(np.ones(len(Zdata)),))) < 3:
+                if not known.all() and (len(Zdata) < 3 or np.linalg.matrix_rank(
+                        np.transpose(xy+(np.ones(len(Zdata)),))) < 3):
                     maparray[:,:,i] = np.nan  # no triangle to interpolate in
                     continue
                 if minval:
