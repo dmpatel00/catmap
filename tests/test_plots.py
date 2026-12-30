@@ -72,6 +72,43 @@ def test_log_interpolation_keeps_sign_of_positive_data():
     assert np.all(arr > 0)
 
 
+def test_nan_points_are_left_out_of_interpolation():
+    x, y = np.meshgrid(np.linspace(0, 1, 5), np.linspace(0, 1, 5))
+    pts = list(zip(x.ravel(), y.ravel()))
+    z = [px + 2*py for px, py in pts]
+    z[12] = np.nan  # the center
+    mapp = [(p, [v, np.nan]) for p, v in zip(pts, z)]
+    arr = ReactionModel.map_to_array(mapp, [[0, 1], [0, 1]], [9, 9])
+    xi, yi = np.meshgrid(np.linspace(0, 1, 9), np.linspace(0, 1, 9))
+    assert arr[:, :, 0] == pytest.approx(xi + 2*yi)
+    assert np.isnan(arr[:, :, 1]).all()
+
+    mapp = [([v], [np.nan if v == 2 else 3.*v, np.nan]) for v in range(5)]
+    arr = ReactionModel.map_to_array(mapp, [[0, 4]], [9, 1])
+    assert arr[:, 0] == pytest.approx(3*np.linspace(0, 4, 9))
+    assert np.isnan(arr[:, 1]).all()
+
+
+def test_rate_control_map_with_failed_points(co_model, monkeypatch, tmp_path):
+    rows = co_model.gas_names
+    cols = co_model.adsorbate_names + co_model.transition_state_names
+    points = [p for p, _ in co_model.coverage_map]
+    # one failed point in the middle and one in a corner
+    failed = [max(points), points[len(points)//2]]
+    drc = [[p, [[np.nan if p in failed else p[0]]*len(cols)]*len(rows)]
+           for p in points]
+    monkeypatch.setattr(co_model, 'rate_control_map', drc, raising=False)
+    monkeypatch.setitem(co_model.output_labels, 'rate_control', [rows, cols])
+    mm = analyze.MatrixMap(co_model)
+    mm.plot_variable = 'rate_control'
+    mm.log_scale = False
+    fig = mm.plot(save=str(tmp_path / 'drc.pdf'))
+    assert any(ax.collections for ax in fig.axes)
+    # equal columns still count as equal
+    mm.unique_only = True
+    assert len(mm.get_included_indices(*mm.get_pts_cols())) == 1
+
+
 def test_log_interpolation_with_zeros_and_negative_values():
     x, y = np.meshgrid(np.linspace(0, 1, 6), np.linspace(0, 1, 6))
     pts = list(zip(x.ravel(), y.ravel()))

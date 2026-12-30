@@ -538,7 +538,7 @@ You may sometimes notice that the model will give output like:
 
     initial_evaluation: success - initial guess at point [ 2.71, 3.36]
     rootfinding_iteration_3: fail - stagnated or diverging (residual = 5.22501330063e-13)
-    jacobian_evaluation: fail - stagnated or diverging (residual = 5.22501330063e-13). Assuming Jacobian is 0.
+    jacobian_evaluation: fail - stagnated or diverging (residual = 5.22501330063e-13). Returning NaN.
     initial_evaluation: success - initial guess at point [ 2.71, 3.04]
 
 This implies that the coverages for the unperturbed parameters failed
