@@ -87,3 +87,11 @@ create its references with the command above. Models that are not
 tutorials go in `regression_models/<name>/` with `root=EXTRA_MODELS` in
 their entry; `slow=False` makes an entry fast-only and `fast=False`
 slow-only.
+
+## 64-bit solver
+
+`test_float64_solver.py` runs the fast models with `Float64Solver`. Results
+must agree with the stored references. A few references are wrong or contain
+rounding errors in very small rates; points that differ are compared with an
+mpmath solution in 150 digits instead. The automatic derivatives are
+compared with 150-digit and 64-bit central differences.
