@@ -175,6 +175,13 @@ class ReactionModel:
             self.resolution = [self.resolution]*len(self.descriptor_names)
 
         # Set numerical representation.
+        float_only = getattr(type(self.solver), 'float_only', False)
+        if float_only:
+            if not self.use_numbers_solver:
+                raise AttributeError(type(self.solver).__name__ + ' needs '
+                                     'use_numbers_solver = True.')
+            self.numerical_representation = 'python'
+            self.decimal_precision = 15
         if self.numerical_representation == 'mpmath':
             import mpmath as mp
             mp.mp.dps = self.decimal_precision + 25  # pad decimal precision
@@ -299,8 +306,10 @@ class ReactionModel:
                         attr not in self._classes and
                         not inspect.ismodule(getattr(self,attr))):
                     if (len(repr(getattr(self, attr))) >
-                            self._max_log_line_length):
-                        # Line is too long for logfile -> put into pickle
+                            self._max_log_line_length or
+                            (float_only and attr.endswith('_map'))):
+                        # Line is too long for logfile -> put into pickle.
+                        # Maps of floats are always kept together there.
                         self._pickle_attrs.append(attr)
             pickled_data = {}
             if self.use_numbers_solver:

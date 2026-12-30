@@ -35,6 +35,15 @@ See the [documentation](http://catmap.readthedocs.org) for more details
 and tutorials.
 
 
+## 64-bit solver
+The default solver needs more than 64-bit precision and uses mpmath. `Float64Solver` solves the same steady-state equations in a form that ordinary 64-bit floats can handle. It is optional; select it in the setup file:
+
+```python
+solver = 'Float64Solver'
+```
+
+Degrees of rate and selectivity control, reaction orders and apparent activation energies are computed by automatic differentiation, without repeated solves. It needs `use_numbers_solver = True` (the default). `decimal_precision`, `tolerance` and `perturbation_size` have no effect with it. See `docs/source/topics/code_overview.rst` for details.
+
 ## Cite
 If you find CatMAP useful to your research, please cite:
 > Medford, A. J., Shi, C., Hoffmann, M. J., Lausche, A. C., Fitzgibbon, S. R., Bligaard, T., & Nørskov, J. K. (2015). CatMAP: a software package for descriptor-based microkinetic mapping of catalytic trends. Catalysis Letters, 145, 794-807.

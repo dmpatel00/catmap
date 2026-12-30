@@ -21,6 +21,7 @@ HinderedThermo = catmap.HinderedThermo
 molecule = catmap.molecule
 np = catmap.np
 import csv
+from catmap.dual import Dual
 
 
 class _NoModesThermo:
@@ -113,6 +114,13 @@ class ThermoCorrections(ReactionModelWrapper):
 
     _kJmol2eV = 0.01036427
     _bar2Pa = 1e5
+    # modes with free energies G and entropies S for which dG/dT = -S
+    _minus_entropy = [
+        'ideal_gas', 'shomate_gas', 'fixed_entropy_gas',
+        'frozen_fixed_entropy_gas', 'zero_point_gas', 'frozen_gas',
+        'fixed_enthalpy_entropy_gas', 'harmonic_adsorbate',
+        'shomate_adsorbate', 'zero_point_adsorbate', 'frozen_adsorbate',
+        'fixed_enthalpy_entropy_adsorbate']
 
     def __init__(self,reaction_model=None):
         if reaction_model is None:
@@ -201,6 +209,10 @@ class ThermoCorrections(ReactionModelWrapper):
         # apply corrections in self.thermodynamic_corrections on top of each other
         for correction in self.thermodynamic_corrections:
             mode = getattr(self,correction+'_thermo_mode')
+            if correction != 'electrochemical' and \
+                    isinstance(self.temperature, Dual):
+                add_dict_in_place(correction_dict, self._get_dual_correction(mode))
+                continue
             if 'reversible_kinetics_electrochemical' in mode:
                 #do this below after adding the electrochemical corrections
                 #because we need these (importantly adds free energy corrs
@@ -231,7 +243,26 @@ class ThermoCorrections(ReactionModelWrapper):
     def pH_shift(self):
         """Free-energy shift per pH unit, kB*T*ln(10) in eV (0.0592 eV at
         298.15 K). Used to convert between the SHE and RHE scales."""
-        return float(self._kB)*float(self.temperature)*log(10)
+        T = self.temperature
+        if not isinstance(T, Dual):
+            T = float(T)
+        return float(self._kB)*T*log(10)
+
+    def _get_dual_correction(self, mode):
+        """Free energy corrections of one mode as dual numbers, for a dual
+        temperature (automatic differentiation). The modes in _minus_entropy
+        fulfil dG/dT = -S."""
+        if mode not in self._minus_entropy or (
+                mode == 'harmonic_adsorbate' and self.max_entropy_per_mode):
+            raise TypeError('no derivative to the temperature for ' + mode)
+        T = self.temperature
+        self.temperature = T.v
+        try:
+            thermo_dict = getattr(self, mode)()
+        finally:
+            self.temperature = T
+        return {sp: Dual(G, -self._entropy_dict[sp]*T.d)
+                for sp, G in thermo_dict.items()}
 
     def _hydrogen_electrode_energies(self, include_pH=True):
         """Free energies of the proton and hydroxide species present in the

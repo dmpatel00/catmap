@@ -282,6 +282,25 @@ variants of each class are listed below. Required attributes are
       proportion in order for the calculation to be considered
       "converging". Must be less than 1. Defaults to 0.5. [number]
 
+-  *Float64Solver:* Optional solver in 64-bit floats, selected with
+   solver = 'Float64Solver'. It solves the same equations as the default
+   (numbers) solver and gives the same outputs, without mpmath.
+
+   -  It requires use\_numbers\_solver = True. decimal\_precision,
+      tolerance, fix\_x\_star, perturbation\_size and
+      max\_rootfinding\_iterations are ignored. A point is accepted when
+      production and consumption of every adsorbate agree to a relative
+      1e-9, whatever the size of the rates.
+   -  rate\_control, selectivity\_control, rxn\_order and
+      apparent\_activation\_energy use automatic differentiation. The
+      activation energy falls back to a finite difference for the change
+      of the free energies with temperature with hindered\_adsorbate,
+      max\_entropy\_per\_mode or approach\_to\_equilibrium pressures.
+   -  Where a transition state is exactly level with an end state (for
+      example a barrierless step), the rate responds differently to raising
+      and to lowering an energy. The degree of rate control is then one of
+      the two values, and may differ from that of the default solver.
+
 -  *Mapper:*
 -  *MinResidMapper:*
 
