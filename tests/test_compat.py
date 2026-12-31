@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from catmap import ReactionModel
+from catmap.functions import convert_formation_energies
 
 ETOH = Path(__file__).parent.parent / 'tutorials' / 'second_order_interactions'
 
@@ -240,3 +241,12 @@ def test_echem_transition_states_she_vs_rhe(tmp_path, monkeypatch, T):
             assert diff == pytest.approx(expected, rel=1e-9), s
         else:
             assert diff == pytest.approx(0, abs=1e-12), s
+
+
+def test_singular_reference_set_is_rejected():
+    """numpy >= 2 has no np.linalg.linalg. Reference sets that cannot be solved
+    must still raise ValueError, because the parser tries many and skips those."""
+    composition = {'a_g': {'C': 1, 'H': 1}, 'b_g': {'C': 2, 'H': 2}}
+    energies = {'a_g': 0.0, 'b_g': 0.0}
+    with pytest.raises(ValueError, match='Reference set is not valid'):
+        convert_formation_energies(energies, {'C': 'a_g', 'H': 'b_g'}, composition)

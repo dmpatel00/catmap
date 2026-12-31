@@ -82,7 +82,7 @@ def convert_formation_energies(energy_dict,atomic_references,composition_dict):
     e = np.array(e)
     try:
         R_inv = np.linalg.solve(R,np.eye(n))
-    except np.linalg.linalg.LinAlgError:
+    except np.linalg.LinAlgError:
         raise ValueError('Reference set is not valid.')
     x = list(np.dot(R_inv,e))
     for a,v in zip(atoms,x):
