@@ -101,6 +101,25 @@ quantity:
   ``CO_s&CO_s`` is the self-interaction of CO. These need an
   ``adsorbate_interaction_model``.
 
+Data at several temperatures often needs entropies too, above all if the model
+uses ``frozen_adsorbate``, whose free energies do not change with temperature:
+
+.. code-block:: python
+
+    fit = Fit(model, 'rates.csv', parameters=0.1, entropies=0.001,
+              site_density_factor=2)
+
+``entropies=0.001`` fits the entropy of every transition state, with an
+expected error of 0.001 eV/K (a factor of about 10\ :sup:`5` in the prefactor).
+A dictionary such as ``{'O-CO_s': 0.001, 'CO_s': 0.0005}`` chooses the
+species. An entropy is called ``S(O-CO_s)`` in the results and is relative to
+the one the model already has. The fitted energies are then free energies at
+the mean temperature of the data, and ``parameters`` gives their expected
+error at that temperature. A lower entropy with the same free energy means a
+smaller activation energy and a smaller prefactor. For the model, the fit is
+split into ``energy_shifts`` and ``entropy_shifts`` (eV/K), and the free
+energy changes by ``energy_shift - T*entropy_shift``.
+
 Gas energies are not fitted, so the overall reaction keeps its
 thermodynamics. Transition states that catmap generates from a barrier and a
 transfer coefficient (such as ``^0.5eV_a``) follow their initial and final
@@ -119,6 +138,20 @@ the energies of all surfaces.
 
 Reading the result
 ------------------
+
+The summary starts with every parameter before and after the fit (this is only
+an illustration):
+
+.. code::
+
+    Parameter             start            fitted   change  change/error
+    H_a          -0.076 ±  0.100   -0.111 ±  0.062   -0.035          -0.4
+
+The error of the start is the expected error that you gave, and the error of
+the fitted value is what remains after the data. If the two errors are about
+the same, the data says little about that parameter. ``result.start`` and
+``result.prior``, and ``result.values`` and ``result.uncertainties``, have
+these numbers.
 
 ``result.shifts`` and ``result.uncertainties`` are dictionaries, and
 ``result.correlations`` and ``result.covariance`` are matrices in the order of

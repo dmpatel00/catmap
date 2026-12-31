@@ -134,6 +134,20 @@ class ScalerBase(ReactionModelWrapper):
                 **kwargs)
         return thermo_dict
 
+    def _entropy_shift_energies(self,descriptors):
+        """-T*dS of the attribute entropy_shifts, a dictionary such as
+        {'O-CO_s': -0.0005} (eV/K). They are in the electronic energies, so
+        that generated transition states follow their initial and final
+        state."""
+        shifts = self.entropy_shifts or {}
+        if not shifts:
+            return {}
+        T = self.temperature
+        if 'temperature' in self.descriptor_names:
+            # only set by get_thermodynamic_energies
+            T = descriptors[self.descriptor_names.index('temperature')]
+        return {species: -T*dS for species,dS in shifts.items()}
+
     def get_free_energies(self,descriptors,**kwargs):
         electronic_energy_dict = self.get_electronic_energies(descriptors)
         # Shifts (eV) on top of the input energies, for example from a fit to
@@ -142,6 +156,10 @@ class ScalerBase(ReactionModelWrapper):
         for species, shift in (self.energy_shifts or {}).items():
             if species not in electronic_energy_dict:
                 raise ValueError('energy_shifts: unknown species '+species)
+            electronic_energy_dict[species] += shift
+        for species, shift in self._entropy_shift_energies(descriptors).items():
+            if species not in electronic_energy_dict:
+                raise ValueError('entropy_shifts: unknown species '+species)
             electronic_energy_dict[species] += shift
         self._electronic_energy_dict = electronic_energy_dict
         thermodynamic_energy_dict = self.get_thermodynamic_energies(
@@ -169,11 +187,17 @@ class ScalerBase(ReactionModelWrapper):
         energy_dict = self._enthalpy_dict.copy()
         for _ in list(energy_dict.keys()):
             energy_dict[_] += self._electronic_energy_dict[_]
+        for species, shift in self._entropy_shift_energies(descriptors).items():
+            if species in energy_dict:
+                energy_dict[species] -= shift
         return energy_dict
     
     def get_entropies(self,descriptors,**kwargs):
         self.get_free_energies(descriptors,**kwargs)
-        return self._entropy_dict.copy()
+        entropy_dict = self._entropy_dict.copy()
+        for species, dS in (self.entropy_shifts or {}).items():
+            entropy_dict[species] = entropy_dict.get(species,0) + dS
+        return entropy_dict
 
     def summary_text(self):
         return ''

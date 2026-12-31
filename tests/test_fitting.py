@@ -323,3 +323,71 @@ def test_steps_with_several_molecules(tmp_path, monkeypatch):
     solver.gas_pressures = np.exp(fit.inputs['ln_p'][0])
     rates = solver.get_rate(list(fit.inputs['parameters'][0]))
     assert electrons == pytest.approx(net.gas_net[g] @ np.array(rates))
+
+
+def test_entropies(tmp_path, monkeypatch):
+    """Derivatives, recovery, start values, and a run with the result."""
+    shifts = dict(THERMAL_SHIFTS, **{'S(O-CO_s)': -.0008, 'S(O-O_s)': .0003})
+    options = dict(site_density_factor=2, entropies=.001)
+    model = load(THERMAL, tmp_path, monkeypatch)
+    rows = synthetic(model, thermal_rows(), 'rate:CO2_g', shifts, .1,
+                     **options)
+    fit = Fit(model, rows, .1, **options)
+    assert fit.names[-3:] == ['S(O-CO_s)', 'S(O-O_s)', SITE_DENSITY]
+    x = np.array([shifts.get(n, 0.) for n in fit.names])
+    jacobian = fit._evaluate(x)[1]
+    for k in (-3, -2):
+        e = np.zeros(len(x))
+        e[k] = 1e-7
+        change = (fit._evaluate(x + e)[0] - fit._evaluate(x - e)[0])/2e-7
+        np.testing.assert_allclose(jacobian[:, k], change, rtol=1e-4,
+                                   atol=1e-2)
+    result = fit.run(starts=2)
+    _recovers(result, shifts)
+    energy = model.species_definitions['CO_s']['formation_energy'][0]
+    assert result.start['CO_s'] == energy
+    assert result.values['CO_s'] == energy + result.shifts['CO_s']
+    assert 'S(O-CO_s)' in result.summary()
+
+    # a run with the applied result gives the rates of the fit
+    result.apply(model)
+    again = Fit(model, rows, .1, **options)
+    np.testing.assert_allclose(
+        again.predict()[0]*10**result.shifts[SITE_DENSITY],
+        [t['predicted'] for t in result.table], rtol=1e-7)
+    for n in ('O-CO_s', 'S(O-CO_s)'):
+        assert again.start[n] == pytest.approx(result.values[n], abs=1e-9)
+    check = Fit(model, [{'temperature': T, 'logPressure': -1.,
+                         'rate:CO2_g': 1., 'error': .1}
+                        for T in (500., 600.)], .1, site_density_factor=1)
+    model.solver = Float64Solver(model)
+    results = run(model, (500., -1.), (600., 0.))
+    g = model.gas_names.index('CO2_g')
+    np.testing.assert_allclose(
+        check.predict()[0],
+        [float(results[T, -1.][0][g]) for T in (500., 600.)], rtol=1e-7)
+
+
+def test_entropy_shift_in_enthalpies(tmp_path, monkeypatch):
+    """G = H - T*S also with entropy_shifts."""
+    dS = {'O-CO_s': -.0008}
+    model = load(THERMAL, tmp_path, monkeypatch, coverage_map=None)
+    fit = Fit(model, thermal_rows()[:1], .1, site_density_factor=1)
+    scaler, point, T = fit.model.scaler, [500., -1.], 500.
+    before = [dict(f(point)) for f in (
+        scaler.get_free_energies, scaler.get_total_enthalpies,
+        scaler.get_entropies)]
+    fit.model.entropy_shifts = dS
+    after = [dict(f(point)) for f in (
+        scaler.get_free_energies, scaler.get_total_enthalpies,
+        scaler.get_entropies)]
+    change = [float(a['O-CO_s'] - b['O-CO_s'])
+              for a, b in zip(after, before)]
+    np.testing.assert_allclose(change, [.4, 0, -.0008], atol=1e-12)
+
+
+def test_entropies_need_temperatures(tmp_path, monkeypatch):
+    model = load(THERMAL, tmp_path, monkeypatch)
+    with pytest.raises(ValueError, match='different temperatures'):
+        Fit(model, thermal_rows()[:3], .1, site_density_factor=2,
+            entropies=.001)
