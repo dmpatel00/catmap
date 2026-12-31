@@ -378,12 +378,26 @@ def test_entropy_shift_in_enthalpies(tmp_path, monkeypatch):
         scaler.get_free_energies, scaler.get_total_enthalpies,
         scaler.get_entropies)]
     fit.model.entropy_shifts = dS
+    fit.model.entropy_shift_temperature = 300.
     after = [dict(f(point)) for f in (
         scaler.get_free_energies, scaler.get_total_enthalpies,
         scaler.get_entropies)]
     change = [float(a['O-CO_s'] - b['O-CO_s'])
               for a, b in zip(after, before)]
-    np.testing.assert_allclose(change, [.4, 0, -.0008], atol=1e-12)
+    np.testing.assert_allclose(change, [.16, -.24, -.0008], atol=1e-12)
+
+
+def test_no_entropy_effect_at_model_temperature(tmp_path, monkeypatch):
+    """The free energies of the model already have their entropy."""
+    model = load(HER, tmp_path, monkeypatch)
+    rows = [dict(her_rows()[0], temperature=T) for T in (280., 300., 320.)]
+    options = dict(site_density_factor=1, site_density=1.5e15)
+    fit = Fit(model, rows, HER_PARAMETERS, entropies=.001, **options)
+    assert fit.reference_temperature == model.temperature == 300.
+    x = np.array([-.001*n.startswith('S(') for n in fit.names])
+    ratio = fit.predict(x)[0]/fit.predict()[0]
+    assert ratio[1] == pytest.approx(1., abs=1e-12)
+    assert ratio[0] > 1.5 and ratio[2] < 1/1.5
 
 
 def test_entropies_need_temperatures(tmp_path, monkeypatch):

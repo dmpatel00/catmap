@@ -113,12 +113,16 @@ uses ``frozen_adsorbate``, whose free energies do not change with temperature:
 expected error of 0.001 eV/K (a factor of about 10\ :sup:`5` in the prefactor).
 A dictionary such as ``{'O-CO_s': 0.001, 'CO_s': 0.0005}`` chooses the
 species. An entropy is called ``S(O-CO_s)`` in the results and is relative to
-the one the model already has. The fitted energies are then free energies at
-the mean temperature of the data, and ``parameters`` gives their expected
-error at that temperature. A lower entropy with the same free energy means a
-smaller activation energy and a smaller prefactor. For the model, the fit is
-split into ``energy_shifts`` and ``entropy_shifts`` (eV/K), and the free
-energy changes by ``energy_shift - T*entropy_shift``.
+the one the model already has. It changes a free energy by
+``-(T - reference temperature)*S``, so it does nothing at the reference
+temperature, where the free energies of the model already include their
+entropy. The fitted energies are free energies at that temperature, and an
+entropy only says how they change away from it. The reference temperature is
+the ``temperature`` of the model, or the mean of the data if temperature is a
+descriptor. ``Fit(..., reference_temperature=300)`` sets another one.
+
+In a setup file, ``entropy_shifts`` (eV/K) holds the entropies and
+``entropy_shift_temperature`` the reference temperature.
 
 Gas energies are not fitted, so the overall reaction keeps its
 thermodynamics. Transition states that catmap generates from a barrier and a

@@ -220,8 +220,12 @@ class Fit:
         number for all transition states (activation entropies). They change
         how fast the rates rise with temperature, so the data needs several
         temperatures. In the results they are called S(<name>), relative to
-        the entropy the model already has. The fitted energies are then free
-        energies at reference_temperature, the mean temperature of the data.
+        the entropy the model already has: an entropy changes a free energy
+        by -(T - reference temperature)*S, so nothing at the reference
+        temperature. The fitted energies are free energies there.
+    :param reference_temperature: temperature (K) at which the free energies
+        of the model hold. By default the temperature of the model, or the
+        mean of the data if temperature is a descriptor.
     :param site_density_factor: how well the number of active sites is known:
         2 means within a factor of about 2. 1 keeps it fixed. Needed for
         rates and currents, because an error in it looks like an error in the
@@ -235,7 +239,8 @@ class Fit:
 
     def __init__(self, model, data, parameters, site_density_factor=None,
                  site_density=None, surface=None, robust=False,
-                 backend=NumpyBackend, entropies=None):
+                 backend=NumpyBackend, entropies=None,
+                 reference_temperature=None):
         self.robust = robust
         self.surface = surface
         self.model = _private_copy(model)
@@ -251,6 +256,7 @@ class Fit:
             getattr(self.model, 'entropy_shifts', None) or {})
         self._interactions0 = dict(
             getattr(self.model, 'interaction_shifts', None) or {})
+        self._find_reference_temperature(reference_temperature)
         with self._quiet():
             self._read_conditions()
         self._check_interactions()
@@ -386,6 +392,22 @@ class Fit:
         self._interaction_names = [n for n in self.names[:n_energies]
                                    if '&' in n]
 
+    def _find_reference_temperature(self, given):
+        m = self.model
+        T0 = getattr(m, 'entropy_shift_temperature', None)
+        if self._entropies0 and T0:
+            if given and given != T0:
+                raise ValueError(
+                    'The model has entropy_shifts for {} K, so this must be '
+                    'the reference_temperature.'.format(T0))
+            given = T0
+        if not given and 'temperature' not in m.descriptor_names:
+            given = m.temperature
+        if not given:
+            given = np.mean([row['temperature'] for row in self.rows
+                             if row.get('temperature') is not None] or [0.])
+        self.reference_temperature = float(given)
+
     def _read_conditions(self):
         """Solver inputs of every row, for the energies of the model, and how
         they change with the fitted energies."""
@@ -509,10 +531,11 @@ class Fit:
                 inputs[key].append(values)
             with np.errstate(divide='ignore'):
                 inputs['ln_p'].append(np.log(p))
-            # without -T*dS of entropy_shifts, which is added in _find_start
+            # at the reference temperature
             self._energies0.append([
                 float(value(m._electronic_energy_dict[n]))
-                + float(m.temperature)*self._entropies0.get(n, 0.)
+                + (float(m.temperature) - self.reference_temperature)
+                * self._entropies0.get(n, 0.)
                 for n in names])
             zero = np.zeros(len(names))
             self._energy_directions.append(np.array(
@@ -527,7 +550,6 @@ class Fit:
                        for k, v in inputs.items()}
         self._n_ads_ts = n_ads_ts
         T = self.inputs['temperature']
-        self.reference_temperature = float(T.mean())
         if self._entropy_names and np.ptp(T) == 0:
             raise ValueError('Entropies can only be fitted to data at '
                              'different temperatures.')
@@ -540,9 +562,7 @@ class Fit:
         energies = np.array(self._energies0)
         for name in self._energy_names:
             e = energies[:, self._shifted.index(name)]
-            self.start[name] = None if np.ptp(e) > 1e-9 else float(
-                e[0] - self.reference_temperature*self._entropies0.get(name,
-                                                                       0.))
+            self.start[name] = None if np.ptp(e) > 1e-9 else float(e[0])
         species = m.adsorbate_names + m.transition_state_names
         if self._interaction_names:
             matrices = [
@@ -784,7 +804,8 @@ class FitResult:
         self.values = {n: None if v is None else v + self.shifts[n]
                        for n, v in self.start.items()}
         self.reference_temperature = (
-            fit.reference_temperature if fit._entropy_names else None)
+            fit.reference_temperature if fit._entropies0
+            or fit._entropy_names else None)
         self._site_density_given = fit.current_unit is not None
         self.starts, self.failed_starts = starts, failed
         self.other_minima = others
@@ -820,13 +841,9 @@ class FitResult:
             self.energy_shifts[name] = float(
                 self.energy_shifts.get(name, 0.) + self.shifts[name])
         for name in fit._entropy_names:
-            dS = self.shifts[_entropy(name)]
             self.entropy_shifts[name] = float(
-                self.entropy_shifts.get(name, 0.) + dS)
-            # the energy at the reference temperature stays as fitted
-            self.energy_shifts[name] = float(
-                self.energy_shifts.get(name, 0.)
-                + fit.reference_temperature*dS)
+                self.entropy_shifts.get(name, 0.)
+                + self.shifts[_entropy(name)])
         for name in fit._interaction_names:
             self.interaction_shifts[name] = float(
                 self.interaction_shifts.get(name, 0.) + self.shifts[name])
@@ -925,8 +942,8 @@ class FitResult:
         outside = [n for n in self.names
                    if abs(self.shifts[n]) > self.prior[n]]
         lines.append('Energies are in eV' + (
-            ' (free energies at {:.0f} K) and entropies, relative to the '
-            'model, in meV/K'.format(self.reference_temperature)
+            ' (free energies at {:g} K) and entropies, relative to the '
+            'model and without effect at that temperature, in meV/K'.format(self.reference_temperature)
             if self.reference_temperature else '') + '.')
         lines.append('The error of the start is its expected error. ' + (
             'Outside it after the fit: ' + ', '.join(outside) if outside else
@@ -957,6 +974,9 @@ class FitResult:
             if shifts:
                 lines.append('{} = {!r}'.format(
                     name, {k: round(v, 9) for k, v in shifts.items()}))
+                if name == 'entropy_shifts':
+                    lines.append('entropy_shift_temperature = {!r}'.format(
+                        self.reference_temperature))
         return '\n'.join(lines)
 
     def apply(self, model):
@@ -967,6 +987,7 @@ class FitResult:
             model.energy_shifts = dict(self.energy_shifts)
         if self.entropy_shifts:
             model.entropy_shifts = dict(self.entropy_shifts)
+            model.entropy_shift_temperature = self.reference_temperature
         if self.interaction_shifts:
             model.interaction_shifts = dict(self.interaction_shifts)
         for name in list(model.__dict__):
