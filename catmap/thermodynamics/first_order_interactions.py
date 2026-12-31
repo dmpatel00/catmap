@@ -3,6 +3,7 @@ from catmap import ReactionModelWrapper
 from catmap.model import ReactionModel
 from catmap.functions import smooth_piecewise_linear
 from catmap.functions import parse_constraint
+from catmap.dual import Dual, dual_sqrt
 import pylab as plt
 import numpy as np
 
@@ -92,7 +93,7 @@ class FirstOrderInteractions(ReactionModelWrapper):
         params = [info[pi][i_surf] for pi in param_names]
         int_strength = self.interaction_strength
         self.interaction_strength = 1.0
-        eps_matrix = self.params_to_matrix(E0_list+params)
+        eps_matrix = self.params_to_matrix(E0_list+params,shifts=False)
         self.interaction_strength = int_strength
         eps_matrix[i,j] = eps_matrix[j,i] = epsilon_ij
         eps_list = list(eps_matrix.ravel())
@@ -543,13 +544,26 @@ class FirstOrderInteractions(ReactionModelWrapper):
         eps_vector = self.params_to_matrix(param_vector)
         return eps_vector
 
-    def params_to_matrix(self,param_vector):
+    def params_to_matrix(self,param_vector,shifts=True):
+        """Matrix of interaction parameters from the list of energies, self-
+        interactions and cross-interactions.
+
+        The attribute interaction_shifts, a dictionary such as
+        {'CO_s&CO_s': 0.1, 'CO_s&O_s': -0.05}, is added to it (in eV, before
+        multiplying with interaction_strength). A shifted self-interaction
+        also changes the cross-interactions that are derived from it. The
+        shifts can be dual numbers (see catmap.dual)."""
+        shifts = (self.interaction_shifts or {}) if shifts else {}
+        self._interaction_param_vector = param_vector
         n_ads = len(self.adsorbate_names)
         n_TS = len(self.transition_state_names)
         all_names = self.adsorbate_names + self.transition_state_names
         n_tot = len(all_names)
-        epsilon_matrix = np.zeros((n_tot,n_tot))
-        self_interactions = param_vector[n_tot:n_tot+n_ads]
+        dtype = object if any(isinstance(s,Dual) for s in shifts.values()) \
+                else float
+        epsilon_matrix = np.zeros((n_tot,n_tot),dtype=dtype)
+        self_interactions = [e + shifts.get(a+'&'+a,0) for a,e in zip(
+            self.adsorbate_names,param_vector[n_tot:n_tot+n_ads])]
         cross_interactions = param_vector[n_tot+n_ads:]
         for ads,param in zip(self.adsorbate_names,self_interactions):
             max_val = self.species_definitions[ads].get('max_self_interaction',None)
@@ -562,9 +576,13 @@ class FirstOrderInteractions(ReactionModelWrapper):
 
         for i, e_i in enumerate(self_interactions):
             for j, e_j in enumerate(self_interactions):
-                if not epsilon_matrix[i,j]:
+                if i != j and not epsilon_matrix[i,j]:
                     if self.cross_interaction_mode == 'geometric_mean':
-                        epsilon_matrix[i,j] = np.sqrt(abs(e_i)*abs(e_j))
+                        product = abs(e_i)*abs(e_j)
+                        if not isinstance(product,Dual):
+                            epsilon_matrix[i,j] = np.sqrt(product)
+                        elif product: # stays 0 otherwise
+                            epsilon_matrix[i,j] = dual_sqrt(product)
                     elif self.cross_interaction_mode == 'arithmetic_mean':
                         epsilon_matrix[i,j] = (e_i+e_j)/2.
                     elif self.cross_interaction_mode == 'neglect':
@@ -595,6 +613,18 @@ class FirstOrderInteractions(ReactionModelWrapper):
                 i = all_names.index(a)
                 j = all_names.index(b)
                 epsilon_matrix[i,j] = epsilon_matrix[j,i] = param
+
+        for name, shift in shifts.items():
+            a,b = name.split('&')
+            if a not in all_names or b not in all_names:
+                raise ValueError('interaction_shifts: unknown species in '+name)
+            if a != b:
+                i = all_names.index(a)
+                j = all_names.index(b)
+                epsilon_matrix[i,j] = epsilon_matrix[j,i] = \
+                        epsilon_matrix[i,j] + shift
+            elif a not in self.adsorbate_names:
+                raise ValueError('interaction_shifts: '+a+' has no coverage')
 
         epsilon_matrix *= self.interaction_strength
         self._interaction_matrix = epsilon_matrix.tolist()

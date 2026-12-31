@@ -174,87 +174,8 @@ class ReactionModel:
         if not hasattr(self.resolution, '__iter__'):
             self.resolution = [self.resolution]*len(self.descriptor_names)
 
-        # Set numerical representation.
+        self.prepare()
         float_only = getattr(type(self.solver), 'float_only', False)
-        if float_only:
-            if not self.use_numbers_solver:
-                raise AttributeError(type(self.solver).__name__ + ' needs '
-                                     'use_numbers_solver = True.')
-            self.numerical_representation = 'python'
-            self.decimal_precision = 15
-        if self.numerical_representation == 'mpmath':
-            import mpmath as mp
-            mp.mp.dps = self.decimal_precision + 25  # pad decimal precision
-            self._math = mp
-            self._log_imports += "\nfrom mpmath import mpf \n\n"
-            self._kB = mp.mpf('8.617332478e-5')  # eV/K (from NIST)
-            self._h = mp.mpf('4.135667516e-15')  # eV s (from NIST)
-            self._mpfloat = mp.mpf
-            self._matrix = mp.matrix
-            #self._Axb_solver = mp.qr_solve
-            self._Axb_solver = mp.lu_solve
-            self._math.infnorm = lambda x: mp.norm(x, 'inf')
-            self._math.lsqnorm = lambda x: mp.norm(x, 2)**2
-        elif self.numerical_representation in ['numpy', 'python']:
-            self._log_imports += "\nfrom numpy import matrix \n\n"
-            self._math = np
-            self._math.infnorm = lambda x: np.linalg.norm(x, np.inf)
-            self._mpfloat = float
-
-            def matrixT(*args, **kwargs):
-                array = np.array(args[0])
-                while 1 in array.shape:
-                    sum_idx = array.shape.index(1)
-                    array = array.sum(sum_idx)
-                return array.T
-
-            self._matrix = matrixT
-
-            def Axb_solver(A, b):
-                try:
-                    return np.linalg.solve(A, b.T)
-                except np.linalg.linalg.LinAlgError:
-                    raise ZeroDivisionError
-
-            self._Axb_solver = Axb_solver
-            if self.decimal_precision > 15:
-                print('Warning: Max precision with numpy/python is 16 digits')
-                self.decimal_precision = 15
-        else:
-            raise AttributeError(
-                'Numerical representation must be mpmath, numpy, or python.')
-
-        # Set up interaction model.
-        if self.adsorbate_interaction_model == 'first_order':
-            interaction_model = \
-                catmap.thermodynamics.FirstOrderInteractions(self)
-            interaction_model.get_interaction_info()
-            response_func = interaction_model.interaction_response_function
-            if not callable(response_func):
-                int_function = getattr(interaction_model,
-                                       response_func+'_response')
-                interaction_model.interaction_response_function = int_function
-            self.thermodynamics.__dict__['adsorbate_interactions'] = interaction_model
-
-        elif self.adsorbate_interaction_model in ['second_order','multisite']:
-            if self.adsorbate_interaction_model == 'second_order':
-                interaction_model = catmap.thermodynamics.SecondOrderInteractions(self)
-            elif self.adsorbate_interaction_model == 'multisite':
-                interaction_model = catmap.thermodynamics.MultisiteInteractions(self)
-            interaction_model.get_interaction_info()
-            response_func = interaction_model.interaction_response_function
-            if not callable(response_func):
-                int_function = getattr(interaction_model,
-                        response_func+'_response')
-                interaction_model.interaction_response_function = int_function
-            self.thermodynamics.__dict__['adsorbate_interactions'] = interaction_model
-
-        elif self.adsorbate_interaction_model in ['ideal',None]:
-            self.thermodynamics.adsorbate_interactions = None
-        else:
-            raise AttributeError(
-                    'Invalid adsorbate_interaction_model specified.')
-        self.compatibility_check()
 
         # Determine whether or not to (re-)solve model.
         has_all = True
@@ -346,6 +267,92 @@ class ReactionModel:
 
             if getattr(self,'create_standalone',None):
                 self.make_standalone()
+
+    def prepare(self):
+        """Set up the numerical representation and the interaction model, which
+        is needed before anything can be solved. Called by run()."""
+        # Set numerical representation.
+        float_only = getattr(type(self.solver), 'float_only', False)
+        if float_only:
+            if not self.use_numbers_solver:
+                raise AttributeError(type(self.solver).__name__ + ' needs '
+                                     'use_numbers_solver = True.')
+            self.numerical_representation = 'python'
+            self.decimal_precision = 15
+        if self.numerical_representation == 'mpmath':
+            import mpmath as mp
+            mp.mp.dps = self.decimal_precision + 25  # pad decimal precision
+            self._math = mp
+            self._log_imports += "\nfrom mpmath import mpf \n\n"
+            self._kB = mp.mpf('8.617332478e-5')  # eV/K (from NIST)
+            self._h = mp.mpf('4.135667516e-15')  # eV s (from NIST)
+            self._mpfloat = mp.mpf
+            self._matrix = mp.matrix
+            #self._Axb_solver = mp.qr_solve
+            self._Axb_solver = mp.lu_solve
+            self._math.infnorm = lambda x: mp.norm(x, 'inf')
+            self._math.lsqnorm = lambda x: mp.norm(x, 2)**2
+        elif self.numerical_representation in ['numpy', 'python']:
+            self._log_imports += "\nfrom numpy import matrix \n\n"
+            self._math = np
+            self._math.infnorm = lambda x: np.linalg.norm(x, np.inf)
+            self._mpfloat = float
+
+            def matrixT(*args, **kwargs):
+                array = np.array(args[0])
+                while 1 in array.shape:
+                    sum_idx = array.shape.index(1)
+                    array = array.sum(sum_idx)
+                return array.T
+
+            self._matrix = matrixT
+
+            def Axb_solver(A, b):
+                try:
+                    return np.linalg.solve(A, b.T)
+                except np.linalg.linalg.LinAlgError:
+                    raise ZeroDivisionError
+
+            self._Axb_solver = Axb_solver
+            if self.decimal_precision > 15:
+                print('Warning: Max precision with numpy/python is 16 digits')
+                self.decimal_precision = 15
+        else:
+            raise AttributeError(
+                'Numerical representation must be mpmath, numpy, or python.')
+
+        # Set up interaction model.
+        if self.adsorbate_interaction_model == 'first_order':
+            interaction_model = \
+                catmap.thermodynamics.FirstOrderInteractions(self)
+            interaction_model.get_interaction_info()
+            response_func = interaction_model.interaction_response_function
+            if not callable(response_func):
+                int_function = getattr(interaction_model,
+                                       response_func+'_response')
+                interaction_model.interaction_response_function = int_function
+            self.thermodynamics.__dict__['adsorbate_interactions'] = interaction_model
+
+        elif self.adsorbate_interaction_model in ['second_order','multisite']:
+            if self.adsorbate_interaction_model == 'second_order':
+                interaction_model = catmap.thermodynamics.SecondOrderInteractions(self)
+            elif self.adsorbate_interaction_model == 'multisite':
+                interaction_model = catmap.thermodynamics.MultisiteInteractions(self)
+            interaction_model.get_interaction_info()
+            response_func = interaction_model.interaction_response_function
+            if not callable(response_func):
+                int_function = getattr(interaction_model,
+                        response_func+'_response')
+                interaction_model.interaction_response_function = int_function
+            self.thermodynamics.__dict__['adsorbate_interactions'] = interaction_model
+
+        elif self.adsorbate_interaction_model in ['ideal',None]:
+            self.thermodynamics.adsorbate_interactions = None
+        else:
+            raise AttributeError(
+                    'Invalid adsorbate_interaction_model specified.')
+        self.compatibility_check()
+
     def descriptor_space_analysis(self):
         """
         Use mapper to create map/volcano-plot of rates/coverages.

@@ -136,6 +136,13 @@ class ScalerBase(ReactionModelWrapper):
 
     def get_free_energies(self,descriptors,**kwargs):
         electronic_energy_dict = self.get_electronic_energies(descriptors)
+        # Shifts (eV) on top of the input energies, for example from a fit to
+        # measurements (catmap.fitting). Energies from scaling relations are
+        # shifted after scaling.
+        for species, shift in (self.energy_shifts or {}).items():
+            if species not in electronic_energy_dict:
+                raise ValueError('energy_shifts: unknown species '+species)
+            electronic_energy_dict[species] += shift
         self._electronic_energy_dict = electronic_energy_dict
         thermodynamic_energy_dict = self.get_thermodynamic_energies(
                 descriptors=descriptors,**kwargs)

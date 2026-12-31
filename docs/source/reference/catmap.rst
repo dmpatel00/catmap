@@ -28,6 +28,13 @@ catmap.model module
     :undoc-members:
     :show-inheritance:
 
+catmap.fitting module
+---------------------
+
+.. automodule:: catmap.fitting
+    :members:
+    :show-inheritance:
+
 catmap.functions module
 -----------------------
 

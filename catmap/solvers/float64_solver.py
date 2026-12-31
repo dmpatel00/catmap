@@ -146,6 +146,9 @@ class Balances:
         self.tof = np.array(
             [[float(v) for v in row] for row in along_cycles(network.tof)]
             ).reshape(len(self.others), len(network.gases)).T
+        self.production = np.array(
+            [[float(v) for v in row] for row in self.cycle_gas]
+            ).reshape(len(self.others), len(network.gases)).T
 
 
 class Point:
@@ -274,8 +277,10 @@ class Point:
                 u[group], np.ones(len(group)))[0]
         return u
 
-    def solve(self, guess):
+    def solve(self, guess=None):
         """ln(theta) at steady state and the number of iterations."""
+        if guess is None:
+            return self._continuation()
         error = None
         # largest change of ln(theta) per step, largest number of steps
         for max_step, max_iter, automatic in (
@@ -408,6 +413,9 @@ class Solution:
         self.affinity = affinity
         self.rates = rates
         self.tof = b.tof @ rates[others]
+        # Net production of the gases. It differs from the turnover frequency
+        # where a step makes or uses more than one of a gas.
+        self.production = b.production @ rates[others]
 
     def _reverse(self, steps, affinity):
         return self.forward[steps]*np.exp(-affinity)
@@ -439,6 +447,13 @@ class Solution:
         """Derivatives of the turnover frequencies along m directions. Each
         argument is an array (number of inputs, m) with the change of those
         inputs along every direction (None if they do not change)."""
+        return self.derivatives(parameters, gas_energies, site_energies,
+                                temperature, ln_p)[0]
+
+    def derivatives(self, parameters=None, gas_energies=None,
+                    site_energies=None, temperature=None, ln_p=None):
+        """Derivatives of the turnover frequencies, of ln(theta) and of the
+        production of the gases, with the arguments of tof_derivatives."""
         pt, net, b = self.point, self.point.network, self.balances
         given = [x for x in (parameters, gas_energies, site_energies,
                              temperature, ln_p) if x is not None]
@@ -510,7 +525,8 @@ class Solution:
             jac = np.eye(len(k)) + (coupling.T/reverse_p) @ (coupling*reverse)
             dA = np.linalg.solve(jac, constant + coupling.T @ dp)
             d_rates[k] += reverse[:, None]*dA
-        return b.tof @ d_rates[others]
+        return (b.tof @ d_rates[others], du,
+                b.production @ d_rates[others])
 
     def _cycle_affinity_derivative(self, i, m, gas_energies, site_energies,
                                    temperature, ln_p, du):

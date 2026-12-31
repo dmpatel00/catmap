@@ -44,6 +44,9 @@ solver = 'Float64Solver'
 
 Degrees of rate and selectivity control, reaction orders and apparent activation energies are computed by automatic differentiation, without repeated solves. It needs `use_numbers_solver = True` (the default). `decimal_precision`, `tolerance` and `perturbation_size` have no effect with it. See `docs/source/topics/code_overview.rst` for details.
 
+## Fitting to experimental data
+`catmap.fitting` adjusts the energies of a model to measured rates, currents and coverages, and reports uncertainties. See `docs/source/topics/fitting.rst`.
+
 ## Cite
 If you find CatMAP useful to your research, please cite:
 > Medford, A. J., Shi, C., Hoffmann, M. J., Lausche, A. C., Fitzgibbon, S. R., Bligaard, T., & Nørskov, J. K. (2015). CatMAP: a software package for descriptor-based microkinetic mapping of catalytic trends. Catalysis Letters, 145, 794-807.

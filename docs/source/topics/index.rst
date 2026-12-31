@@ -10,5 +10,6 @@ Topics
   including_adsorbate_adsorbate_interactions
   electrochemistry
   output_variables
+  fitting
   custom_gasses
   developer_info
